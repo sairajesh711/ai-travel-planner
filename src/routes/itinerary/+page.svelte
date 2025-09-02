@@ -6,6 +6,7 @@
 	import DailyPlan from '$lib/components/itinerary/DailyPlan.svelte';
 	import ViewToggle from '$lib/components/ViewToggle.svelte';
 	import MapView from '$lib/components/MapView.svelte';
+	import DisclaimerBanner from '$lib/components/DisclaimerBanner.svelte';
 	import { ui, itinerary } from '$lib/stores';
 	import type { ItineraryResponse } from '$lib/types';
 
@@ -13,11 +14,13 @@
 	let selectedDayPlan: any = null;
 	let dayComponents: DailyPlan[] = [];
 	let lastMode = $ui.mode;
+	let showDisclaimer = true;
 
 	// Subscribe to store changes
 	$: currentItinerary = $itinerary;
 	$: if (currentItinerary) {
 		selectedDayPlan = currentItinerary.daily_plan.find((d) => d.day_index === $ui.selectedDay);
+		checkDisclaimerDismissal();
 	}
 
 	// Handle mode changes and cross-view synchronization
@@ -41,6 +44,36 @@
 		if (dayComponent && dayComponent.scrollIntoView) {
 			dayComponent.scrollIntoView();
 		}
+	}
+
+	// Generate a simple hash for the current itinerary to track dismissal per-itinerary
+	function generateItineraryHash(itinerary: ItineraryResponse): string {
+		const content = `${itinerary.destination}-${itinerary.start_date}-${itinerary.total_days}`;
+		let hash = 0;
+		for (let i = 0; i < content.length; i++) {
+			const char = content.charCodeAt(i);
+			hash = ((hash << 5) - hash) + char;
+			hash = hash & hash; // Convert to 32bit integer
+		}
+		return Math.abs(hash).toString(36);
+	}
+
+	function checkDisclaimerDismissal() {
+		if (typeof localStorage === 'undefined' || !currentItinerary) return;
+		
+		const itineraryHash = generateItineraryHash(currentItinerary);
+		const dismissalKey = `disclaimer-dismissed-${itineraryHash}`;
+		const isDismissed = localStorage.getItem(dismissalKey) === 'true';
+		showDisclaimer = !isDismissed;
+	}
+
+	function handleDisclaimerDismiss() {
+		if (typeof localStorage === 'undefined' || !currentItinerary) return;
+		
+		const itineraryHash = generateItineraryHash(currentItinerary);
+		const dismissalKey = `disclaimer-dismissed-${itineraryHash}`;
+		localStorage.setItem(dismissalKey, 'true');
+		showDisclaimer = false;
 	}
 
 	onMount(() => {
@@ -112,6 +145,12 @@
 		<!-- Main Content -->
 		<main class="container-pro py-6">
 			<div in:fade={{ duration: 300 }}>
+				<!-- Disclaimer Banner -->
+				<DisclaimerBanner 
+					bind:visible={showDisclaimer} 
+					on:dismiss={handleDisclaimerDismiss}
+				/>
+
 				<!-- View Toggle -->
 				<div class="mb-6">
 					<ViewToggle />

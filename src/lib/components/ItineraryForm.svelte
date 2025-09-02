@@ -91,22 +91,31 @@
 		// Input validation and sanitization
 		const sanitizedDestination = sanitizeUserInput(destination, 100);
 		if (!sanitizedDestination.trim()) {
-			alert('Please enter a valid destination');
+			alert('Please enter a destination to continue.');
 			return;
 		}
 
-		// Validate date inputs
+		// Validate date inputs  
+		if (!start_date) {
+			alert('Please select a start date.');
+			return;
+		}
+
 		const startDate = new Date(start_date);
 		const today = new Date();
+		today.setHours(0, 0, 0, 0); // Compare dates only, not time
+		startDate.setHours(0, 0, 0, 0);
+		
 		if (startDate < today) {
-			alert('Start date cannot be in the past');
+			alert('Start date cannot be in the past.');
 			return;
 		}
 
 		if (end_date) {
 			const endDate = new Date(end_date);
+			endDate.setHours(0, 0, 0, 0);
 			if (endDate <= startDate) {
-				alert('End date must be after start date');
+				alert('End date must be after start date.');
 				return;
 			}
 		}
@@ -232,11 +241,11 @@
 		<div>
 			<span class="block text-sm font-medium">Budget</span>
 			<div class="seg mt-2" role="group" aria-label="Budget level">
-				{#each ['shoestring', 'moderate', 'comfortable', 'luxury'] as any as b}
+				{#each [['shoestring', 'Budget'], ['moderate', 'Moderate'], ['luxury', 'Luxury']] as [key, label]}
 					<button
 						type="button"
-						class="seg-btn {budget_level === b ? 'seg-active' : ''}"
-						on:click={() => (budget_level = b)}>{b}</button
+						class="seg-btn {budget_level === key ? 'seg-active' : ''}"
+						on:click={() => (budget_level = key)}>{label}</button
 					>
 				{/each}
 			</div>
@@ -244,11 +253,11 @@
 		<div>
 			<span class="block text-sm font-medium">Pace</span>
 			<div class="seg mt-2" role="group" aria-label="Trip pace">
-				{#each ['relaxed', 'balanced', 'packed'] as any as p}
+				{#each [['relaxed', 'Relaxed'], ['balanced', 'Balanced'], ['packed', 'Packed']] as [key, label]}
 					<button
 						type="button"
-						class="seg-btn {pace === p ? 'seg-active' : ''}"
-						on:click={() => (pace = p)}>{p}</button
+						class="seg-btn {pace === key ? 'seg-active' : ''}"
+						on:click={() => (pace = key)}>{label}</button
 					>
 				{/each}
 			</div>

@@ -11,14 +11,14 @@
 
 	/** Timing & pacing (20s total by default) */
 	export let totalMs = 20000; // average end-to-end time
-	export let holdCap = 98; // max % while backend is still running
-	export let finishMs = 800; // how long the final 98→100% flourish takes
+	export let holdCap = 96; // max % while backend is still running
+	export let finishMs = 1500; // how long the final 96→100% flourish takes (≤1.5s)
 
-	// Stage proportions (must sum ≈ 1.0). Tune to taste.
-	export let stageFractions = [0.12, 0.18, 0.25, 0.2, 0.15, 0.1];
+	// Stage proportions (must sum ≈ 1.0). Tuned for steady progress to holdCap
+	export let stageFractions = [0.15, 0.20, 0.25, 0.20, 0.15, 0.05];
 
-	// Visual anchors (% targets) the bar lerps between for each stage
-	export let stageAnchors = [0, 15, 35, 60, 85, 95];
+	// Visual anchors (% targets) the bar lerps between for each stage - steady to ~92-96%
+	export let stageAnchors = [0, 18, 38, 58, 78, 92];
 
 	// Stage copy (clean, journal-style)
 	export let titles = [
@@ -83,14 +83,17 @@
 		const nextAnchor =
 			i + 1 < stageAnchors.length ? stageAnchors[i + 1] : stageAnchors[stageAnchors.length - 1];
 
-		// While pending, cap the final anchor so we never look “stuck at 100%”
+		// While pending, cap the final anchor so we never exceed holdCap
 		const targetAnchor =
 			i === stageAnchors.length - 1 && backendState !== 'done'
 				? Math.min(holdCap, nextAnchor)
-				: nextAnchor;
+				: Math.min(nextAnchor, holdCap); // Ensure we never exceed holdCap
 
 		const from = stageAnchors[i] ?? 0;
-		return lerp(from, targetAnchor, segT);
+		const newProgress = lerp(from, targetAnchor, segT);
+		
+		// Monotonic progress: never go backward
+		return Math.max(baseProgress, newProgress);
 	}
 
 	function loop(ts: number) {
@@ -99,7 +102,9 @@
 		if (!finishing) {
 			const elapsed = ts - startTs;
 			baseProgress = computeBaseProgress(elapsed);
-			progress = backendState === 'done' ? baseProgress : Math.min(baseProgress, holdCap);
+			const newProgress = backendState === 'done' ? baseProgress : Math.min(baseProgress, holdCap);
+			// Ensure monotonic progress: never go backward
+			progress = Math.max(progress, newProgress);
 		} else {
 			// Smooth 98→100
 			const t = Math.min(1, (ts - finishStart) / finishMs);

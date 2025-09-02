@@ -50,6 +50,7 @@
 	let hoveredActivity: number | null = null;
 	let selectedActivity: number | null = null;
 	let popupInstance: any = null;
+	let lastRenderedDayIndex: number | null = null;
 
 	// Enhanced activity points with MapTiler integration
 	function toPoints() {
@@ -83,11 +84,10 @@
 
 	// Clear all map markers and routes
 	function clearMapElements() {
-		// Remove all markers
-		markers.forEach((markerId) => {
-			if (map.getSource(markerId)) {
-				map.removeLayer(markerId);
-				map.removeSource(markerId);
+		// Remove all markers properly - markers array contains Marker objects, not IDs
+		markers.forEach((marker) => {
+			if (marker && marker.remove) {
+				marker.remove();
 			}
 		});
 		markers = [];
@@ -398,10 +398,20 @@
 
 	// Render all map elements
 	async function renderMap() {
-		if (!map) return;
-
+		if (!map || !dayPlan) return;
+		
+		// Prevent redundant re-renders for the same day
+		if (lastRenderedDayIndex === dayPlan.day_index) return;
+		
+		// Clear previous day's markers and routes to prevent stale state
 		clearMapElements();
+		
+		// Reset state for new day
+		hoveredActivity = null;
+		selectedActivity = null;
+		
 		const points = toPoints();
+		lastRenderedDayIndex = dayPlan.day_index;
 
 		if (!points.length) {
 			// Fallback view
@@ -477,8 +487,9 @@
 		}
 	});
 
-	// Re-render when activities change
-	$: if (map && activities) {
+	// Re-render only when dayPlan changes to prevent stale markers
+	// This ensures we derive markers by selected day only
+	$: if (map && dayPlan) {
 		renderMap().catch(console.error);
 	}
 
@@ -499,9 +510,18 @@
 	}
 
 	onDestroy(() => {
+		// Comprehensive cleanup to prevent memory leaks
+		clearMapElements();
 		if (map) {
 			map.remove();
+			map = null;
 		}
+		markers = [];
+		routePath = null;
+		popupInstance = null;
+		hoveredActivity = null;
+		selectedActivity = null;
+		lastRenderedDayIndex = null;
 	});
 </script>
 

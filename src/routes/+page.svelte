@@ -137,7 +137,7 @@
 </div>
 
 <!-- Clean, monotonic, ~3min loader for AI processing -->
-<Loading visible={loading} {backendState} totalMs={180000} holdCap={95} on:finish={handleFinish} />
+<Loading visible={loading} {backendState} totalMs={180000} holdCap={96} on:finish={handleFinish} />
 
 <style>
 	/* 12-COLUMN GRID SYSTEM - Precise Layout Control */

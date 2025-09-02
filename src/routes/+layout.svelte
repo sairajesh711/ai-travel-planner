@@ -1,5 +1,10 @@
 <script lang="ts">
 	import '../app.css';
+	import { dev } from '$app/environment';
+	import { inject } from '@vercel/analytics';
+
+	// Initialize Vercel Analytics (only in production)
+	inject({ mode: dev ? 'development' : 'production' });
 </script>
 
 <svelte:head>
