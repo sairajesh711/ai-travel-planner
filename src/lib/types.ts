@@ -79,6 +79,17 @@ export type WeatherSummary = {
 	precip_chance?: number | null; // 0..1
 };
 
+export type BudgetSummary = {
+	currency_local: string;           // Local currency code (e.g., "JPY", "EUR")
+	target_local: number;            // Target spend in local currency (90% of user's budget)
+	estimate_local_min?: number;     // Minimum estimated cost (null if no data)
+	estimate_local_max?: number;     // Maximum estimated cost (null if no data)  
+	estimate_local_p75: number;      // 75th percentile estimate (main calculation)
+	variance_pct: number;            // (estimate - target) / target * 100
+	status: "UNDER" | "ON" | "OVER"; // UNDER: <-15%, ON: -15% to +10%, OVER: >+10%
+	confidence: "low" | "med" | "high"; // Data quality indicator
+};
+
 export type DayPlan = {
 	day_index: number;
 	date: string; // YYYY-MM-DD
@@ -86,6 +97,7 @@ export type DayPlan = {
 	weather?: WeatherSummary | null;
 	activities: Activity[];
 	notes: string[];
+	budget?: BudgetSummary | null; // Optional structured budget data
 };
 
 export type Logistics = {

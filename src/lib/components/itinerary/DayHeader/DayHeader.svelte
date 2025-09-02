@@ -3,6 +3,7 @@
 	import { fade } from 'svelte/transition';
 	import DateDisplay from './DateDisplay.svelte';
 	import WeatherDisplay from './WeatherDisplay.svelte';
+	import BudgetDisplay from '$lib/components/BudgetDisplay.svelte';
 	import { InteractionService } from '$lib/stores/interactions';
 	import type { DayPlan } from '$lib/types';
 	import { ANIMATIONS } from '$lib/utils/constants';
@@ -14,8 +15,24 @@
 
 	const dispatch = createEventDispatcher();
 
+	// Budget status for color coding
+	$: budgetStatusClass = getBudgetStatusClass(day.budget?.status);
+
 	// Generate unique component ID for cross-component interactions
 	$: componentId = InteractionService.generateComponentId('day-header', day.day_index);
+
+	function getBudgetStatusClass(status?: string) {
+		if (!status) return '';
+		switch (status) {
+			case 'UNDER':
+			case 'ON':
+				return 'budget-good';
+			case 'OVER':
+				return 'budget-over';
+			default:
+				return '';
+		}
+	}
 
 	function handleClick() {
 		if (interactive) {
@@ -49,7 +66,7 @@
 </script>
 
 <header
-	class="day-header {isSelected ? 'selected' : ''} {interactive ? 'interactive' : ''}"
+	class="day-header {isSelected ? 'selected' : ''} {interactive ? 'interactive' : ''} {budgetStatusClass}"
 	class:animated
 	on:click={handleClick}
 	on:keydown={handleKeydown}
@@ -66,11 +83,19 @@
 			<DateDisplay date={day.date} dayIndex={day.day_index} summary={day.summary} {animated} />
 		</div>
 
-		{#if day.weather}
-			<div class="weather-section">
-				<WeatherDisplay weather={day.weather} {animated} compact={false} />
-			</div>
-		{/if}
+		<div class="info-badges">
+			{#if day.budget}
+				<div class="budget-section">
+					<BudgetDisplay budget={day.budget} compact={true} />
+				</div>
+			{/if}
+
+			{#if day.weather}
+				<div class="weather-section">
+					<WeatherDisplay weather={day.weather} {animated} compact={false} />
+				</div>
+			{/if}
+		</div>
 	</div>
 
 	<!-- Selection indicator -->
@@ -135,6 +160,17 @@
 		min-width: 0;
 	}
 
+	.info-badges {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-shrink: 0;
+	}
+
+	.budget-section {
+		flex-shrink: 0;
+	}
+
 	.weather-section {
 		flex-shrink: 0;
 		align-self: center;
@@ -171,12 +207,48 @@
 		opacity: 1;
 	}
 
+	/* Budget Status Color Coding */
+	.day-header.budget-good .selection-indicator {
+		background: #059669;
+	}
+
+	.day-header.budget-good.selected {
+		background: rgba(5, 150, 105, 0.06);
+		box-shadow:
+			0 0 0 1px rgba(5, 150, 105, 0.15),
+			0 2px 8px rgba(5, 150, 105, 0.12);
+	}
+
+	.day-header.budget-over .selection-indicator {
+		background: #dc2626;
+	}
+
+	.day-header.budget-over.selected {
+		background: rgba(220, 38, 38, 0.06);
+		box-shadow:
+			0 0 0 1px rgba(220, 38, 38, 0.15),
+			0 2px 8px rgba(220, 38, 38, 0.12);
+	}
+
+	.day-header.budget-good.interactive:hover {
+		background: rgba(5, 150, 105, 0.04);
+	}
+
+	.day-header.budget-over.interactive:hover {
+		background: rgba(220, 38, 38, 0.04);
+	}
+
 	/* Mobile responsiveness */
 	@media (max-width: 640px) {
 		.header-content {
 			flex-direction: column;
 			align-items: flex-start;
 			gap: 12px;
+		}
+
+		.info-badges {
+			flex-wrap: wrap;
+			gap: 8px;
 		}
 
 		.weather-section {

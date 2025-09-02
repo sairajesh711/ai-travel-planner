@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import ActivityCard from './ActivityCard.svelte';
 	import DayHeader from './DayHeader/DayHeader.svelte';
+	import BudgetDisplay from '$lib/components/BudgetDisplay.svelte';
 	import { ui } from '$lib/stores';
 	import { InteractionService } from '$lib/stores/interactions';
 	import type { DayPlan } from '$lib/types';
@@ -68,12 +69,24 @@
 >
 	<DayHeader {day} {isSelected} animated={true} interactive={true} on:select={handleDaySelect} />
 
-	{#if budgetNotes.length || otherNotes.length}
+	{#if day.budget || budgetNotes.length || otherNotes.length}
 		<div class="ai-insights" in:fade={{ duration: ANIMATIONS.DURATIONS.NORMAL, delay: 200 }}>
 			<div class="insights-content">
-				{#each budgetNotes as note}
-					<div class="insight-note budget-note">{note}</div>
-				{/each}
+				<!-- Structured budget display (new) -->
+				{#if day.budget}
+					<div class="insight-budget-display">
+						<BudgetDisplay budget={day.budget} compact={false} />
+					</div>
+				{/if}
+				
+				<!-- Fallback to text-based budget notes (backward compatibility) -->
+				{#if !day.budget && budgetNotes.length}
+					{#each budgetNotes as note}
+						<div class="insight-note budget-note">{note}</div>
+					{/each}
+				{/if}
+				
+				<!-- Other notes -->
 				{#each otherNotes as note}
 					<div class="insight-note general-note">{note}</div>
 				{/each}
@@ -140,6 +153,10 @@
 		border-radius: 12px;
 		padding: 12px 16px;
 		position: relative;
+	}
+
+	.insight-budget-display {
+		margin: -4px -8px; /* Extend budget display to container edges */
 	}
 
 	.insights-content::before {
