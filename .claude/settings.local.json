@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(npm run format:*)",
-      "Bash(git remote set-head:*)"
+      "Bash(git remote set-head:*)",
+      "Bash(npm run check:*)",
+      "Bash(npm run build:*)"
     ],
     "deny": [],
     "ask": []

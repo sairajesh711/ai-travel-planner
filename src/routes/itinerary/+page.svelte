@@ -65,7 +65,7 @@
 </script>
 
 <svelte:head>
-	<title>{currentItinerary?.destination || 'Itinerary'} - AI Travel Planner</title>
+	<title>{currentItinerary?.destination || 'Itinerary'} - Atlas Draft</title>
 </svelte:head>
 
 {#if currentItinerary}

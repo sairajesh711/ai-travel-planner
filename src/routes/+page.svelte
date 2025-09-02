@@ -65,12 +65,10 @@
 			<!-- Hero Section -->
 			<header class="hero-section">
 				<h1 class="hero-headline">
-					<span class="headline-primary">Your Journey, Artfully Drafted.</span>
+					<span class="headline-primary">Atlas Draft</span>
 				</h1>
 				<p class="hero-description">
-					Transform your travel ideas into a flawless, personalized itinerary. Our AI companion
-					designs every moment, from hidden gems to seamless logistics, so you can focus on the
-					adventure.
+					Your handcrafted, intelligent travel journal.
 				</p>
 			</header>
 
