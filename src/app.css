@@ -2,9 +2,25 @@
 @import 'tailwindcss';
 
 /* -------------------- */
-/* Theme tokens         */
+/* Atlas Draft Design System */
 /* -------------------- */
 
+/* Design tokens - comprehensive system */
+@import './lib/styles/tokens.css';
+
+/* Typography system with feature flags */
+@import './lib/styles/typography.css';
+
+/* Journal-style forms */
+@import './lib/styles/forms.css';
+
+/* Unified button system */
+@import './lib/styles/buttons.css';
+
+/* Motion design and animations */
+@import './lib/styles/animations.css';
+
+/* Legacy theme tokens - will be deprecated */
 :root {
 	--paper: #f7f5f1;
 	--ink: #111;
