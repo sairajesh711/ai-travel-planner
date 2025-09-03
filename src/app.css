@@ -20,13 +20,7 @@
 /* Motion design and animations */
 @import './lib/styles/animations.css';
 
-/* Legacy theme tokens - will be deprecated */
-:root {
-	--paper: #f7f5f1;
-	--ink: #111;
-	--accent: #1e3557; /* deep ink blue */
-	--wash: rgba(0,0,0,0.04);
-}
+/* Legacy theme tokens - removed to avoid conflicts with design system */
 
 html,
 body,
@@ -37,47 +31,19 @@ body,
 body {
 	background: var(--paper);
 	color: var(--ink);
-	font-family:
-		Inter,
-		system-ui,
-		-apple-system,
-		Segoe UI,
-		Roboto,
-		'Helvetica Neue',
-		Arial,
-		'Noto Sans',
-		'Apple Color Emoji',
-		'Segoe UI Emoji',
-		'Segoe UI Symbol',
-		'Noto Color Emoji',
-		sans-serif;
+	font-family: var(--font-body);
+	font-size: var(--text-base);
+	line-height: var(--leading-normal);
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 }
 
-.font-ui { font-family: "Inter", system-ui, sans-serif; }
-.font-heading { font-family: "Roboto", ui-serif, serif; }
-.font-note { font-family: "Caveat", cursive; font-weight: 600; }
+/* Old font utilities removed - use design system classes instead */
+/* Old typography utilities - use design system instead */
 
-/* Typography - Google Fonts loaded in app.html */
-:root {
-	--font-serif: 'Playfair Display', serif;
-	--font-handwriting: 'Caveat', cursive;
-	--font-sans: Inter, system-ui, sans-serif;
-}
+/* Old typography variables - removed to use design system tokens */
 
-.font-heading {
-	font-family: var(--font-serif);
-}
-.font-note {
-	font-family: var(--font-handwriting);
-}
-.font-serif {
-	font-family: var(--font-serif);
-}
-.font-handwriting {
-	font-family: var(--font-handwriting);
-}
+/* Old font classes removed - use design system typography utilities */
 
 .paper-card {
 	background: var(--paper);
