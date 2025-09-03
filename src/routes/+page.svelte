@@ -142,10 +142,14 @@
 <style>
 	/* 12-COLUMN GRID SYSTEM - Precise Layout Control */
 
-	/* Grid Container - Full Screen Foundation */
+	/* Grid Container - Paper-textured Foundation */
 	.grid-container {
 		min-height: 100vh;
-		background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%);
+		background: var(--paper); /* Clean paper white */
+		background-image: 
+			radial-gradient(circle at 20% 80%, rgba(28, 25, 23, 0.01) 1px, transparent 1px),
+			radial-gradient(circle at 80% 20%, rgba(28, 25, 23, 0.01) 1px, transparent 1px);
+		background-size: 60px 60px, 80px 80px;
 		position: relative;
 		overflow-x: hidden;
 	}
@@ -161,52 +165,74 @@
 		justify-content: flex-end;
 		padding-right: 2rem;
 	}
+	
+	/* Gradient Fade Integration - Seamless Blending */
+	.artwork-layer::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		width: 300px;
+		background: linear-gradient(
+			to right,
+			var(--paper) 0%,
+			rgba(250, 250, 249, 0.95) 20%,
+			rgba(250, 250, 249, 0.8) 40%,
+			rgba(250, 250, 249, 0.4) 70%,
+			transparent 100%
+		);
+		z-index: 1;
+	}
 
 	.artwork-image {
-		height: 90vh;
+		height: 85vh;
 		width: auto;
 		object-fit: contain;
-		/* Dramatic white/chalky effect - anchored to right */
-		filter: invert(1) brightness(1.3) contrast(1.4) saturate(0.1)
-			drop-shadow(0 0 25px rgba(255, 255, 255, 0.4));
+		/* Elegant sketch effect suitable for paper background */
+		filter: brightness(0.7) contrast(1.3) saturate(0.4);
 		transform: translateX(var(--art-nudge, 0));
 		transition: all 0.8s cubic-bezier(0.4, 0, 0.2, 1);
-		opacity: 0.85;
-		/* Fade out towards the left */
+		opacity: 0.5;
+		/* Dark mask for paper background - positioned behind gradient fade */
 		mask: linear-gradient(
 			to right,
 			transparent 0%,
-			rgba(255, 255, 255, 0.3) 30%,
-			rgba(255, 255, 255, 0.8) 60%,
-			rgba(255, 255, 255, 1) 80%,
-			rgba(255, 255, 255, 1) 100%
+			rgba(0, 0, 0, 0.2) 30%,
+			rgba(0, 0, 0, 0.6) 60%,
+			rgba(0, 0, 0, 0.8) 80%,
+			rgba(0, 0, 0, 1) 100%
 		);
 	}
 
-	/* Main 12-Column Grid (z-10) */
+	/* Main Asymmetrical Grid (z-10) - Magazine Layout */
 	.main-grid {
 		position: relative;
 		z-index: 10;
 		min-height: 100vh;
 		display: grid;
-		grid-template-columns: repeat(12, 1fr);
-		gap: 1.5rem;
-		padding: 2rem;
+		grid-template-columns: 1.2fr 0.8fr; /* ~60% content, ~40% artwork space */
+		gap: 3rem;
+		padding: 3rem 2rem;
 		align-items: center;
+		max-width: 1400px;
+		margin: 0 auto;
 	}
 
-	/* Content Area - Columns 1-6 */
+	/* Content Area - Left Column (60%) */
 	.content-area {
-		grid-column: 1 / 7; /* Spans columns 1-6 */
+		grid-column: 1; /* First column in asymmetrical layout */
 		display: flex;
 		flex-direction: column;
 		gap: 3rem;
 		max-width: 100%;
+		/* Ensure proper content containment */
+		padding-right: 1rem;
 	}
 
-	/* Breathing Space - Columns 7-12 (Empty for artwork) */
+	/* Artwork Space - Right Column (40%) */
 	.breathing-space {
-		grid-column: 7 / 13; /* Spans columns 7-12 */
+		grid-column: 2; /* Second column in asymmetrical layout */
 		/* Intentionally empty - this is where artwork shines through */
 		position: relative;
 	}
@@ -235,9 +261,9 @@
 		font-size: clamp(3rem, 5vw, 4.5rem);
 		font-weight: 600; /* Semi-bold for premium confidence */
 		line-height: 0.95;
-		color: #f8fafc;
+		color: var(--ink); /* Dark text for paper background */
 		letter-spacing: -0.025em; /* Slightly tight for premium feel */
-		text-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+		text-shadow: none; /* Remove shadow for paper background */
 	}
 
 	.hero-description {
@@ -245,7 +271,7 @@
 		font-family: 'Caveat', cursive;
 		font-size: clamp(1.25rem, 2.2vw, 1.5rem);
 		line-height: 1.6;
-		color: #e2e8f0;
+		color: var(--muted); /* Muted text for subtitle */
 		font-weight: 500;
 		opacity: 0.95;
 		max-width: 32rem;
@@ -253,47 +279,29 @@
 		transform: rotate(-0.5deg); /* Subtle handwritten angle */
 	}
 
-	/* Form Container - Premium Glass Card */
+	/* Form Container - Card-less Paper Integration */
 	.form-container {
-		background: rgba(30, 41, 59, 0.85);
-		backdrop-filter: blur(16px);
-		border: 1px solid rgba(248, 250, 252, 0.12);
-		border-radius: 24px;
-		padding: 2.5rem;
+		/* Seamlessly integrated with paper background */
+		background: var(--paper);
+		/* Subtle top border for definition */
+		border-top: 1px solid rgba(28, 25, 23, 0.1);
+		/* Slight background variation for gentle indentation feel */
+		background-color: rgba(250, 250, 249, 0.7);
+		border-radius: 0; /* No card borders */
+		padding: 2.5rem 0; /* Top/bottom padding only */
 		position: relative;
-		box-shadow:
-			0 20px 40px rgba(0, 0, 0, 0.3),
-			0 8px 16px rgba(0, 0, 0, 0.2),
-			inset 0 1px 0 rgba(248, 250, 252, 0.08);
+		/* Gentle inset shadow for journal page depth */
+		box-shadow: inset 0 1px 3px rgba(28, 25, 23, 0.08);
 		transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	}
 
-	.form-container:hover {
-		border-color: rgba(249, 115, 22, 0.3);
-		box-shadow:
-			0 25px 50px rgba(0, 0, 0, 0.4),
-			0 12px 20px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 rgba(248, 250, 252, 0.1),
-			0 0 0 1px rgba(249, 115, 22, 0.2);
-	}
-
-	.form-container::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background: linear-gradient(
-			135deg,
-			rgba(249, 115, 22, 0.06) 0%,
-			transparent 50%,
-			rgba(248, 250, 252, 0.03) 100%
-		);
-		border-radius: inherit;
-		opacity: 0;
-		transition: opacity 0.3s ease;
-	}
-
-	.form-container:hover::before {
-		opacity: 1;
+	.form-container:focus-within {
+		/* Subtle accent border when any input is focused */
+		border-top-color: var(--accent);
+		background-color: rgba(250, 250, 249, 0.9);
+		box-shadow: 
+			inset 0 1px 3px rgba(28, 25, 23, 0.08),
+			inset 0 3px 0 var(--accent);
 	}
 
 	/* Form Header */
@@ -306,7 +314,7 @@
 		font-family: 'Caveat', cursive;
 		font-size: 1.375rem;
 		font-weight: 500;
-		color: #f97316; /* Burnt orange accent */
+		color: var(--accent); /* Design system accent color */
 		margin: 0;
 		transform: rotate(-0.3deg);
 	}
@@ -389,9 +397,8 @@
 	/* Dynamic Artwork Interaction */
 	.grid-container:hover .artwork-image {
 		transform: translateX(var(--art-nudge, 0)) scale(1.03);
-		filter: invert(1) brightness(1.4) contrast(1.5) saturate(0.15)
-			drop-shadow(0 0 35px rgba(255, 255, 255, 0.5));
-		opacity: 0.9;
+		filter: brightness(0.8) contrast(1.4) saturate(0.6);
+		opacity: 0.65;
 	}
 
 	/* Responsive Grid Adjustments */

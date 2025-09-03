@@ -224,31 +224,63 @@ body {
 	}
 }
 
-/* Chips (interests & transport), monochrome "hand-drawn" look */
+/* Chips (interests & transport) - Design System */
 .chip {
-	@apply inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white/80 px-3 py-2 text-sm text-slate-800;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--text-sm);
+	font-family: var(--font-body);
+	color: var(--ink);
+	background: var(--paper);
+	border: 1px solid rgba(28, 25, 23, 0.2);
+	border-radius: var(--r-lg);
 	transition:
-		transform 0.15s ease,
-		background-color 0.15s ease,
-		border-color 0.15s ease;
-}
-.chip:hover {
-	transform: translateY(-1px);
-}
-.chip-selected {
-	@apply bg-slate-100 border-slate-400;
+		transform var(--duration-fast) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out);
+	cursor: pointer;
 }
 
-/* Segmented buttons */
+.chip:hover:not(.chip-selected) {
+	transform: translateY(-1px);
+	background: var(--surface-hover);
+	border-color: var(--accent-wash);
+}
+
+.chip-selected {
+	background: var(--accent);
+	color: white;
+	border-color: var(--accent);
+	transform: translateY(-1px);
+}
+
+/* Segmented buttons - Design System */
 .seg {
-	@apply inline-flex rounded-xl border border-slate-300 bg-white/70 p-1;
+	display: inline-flex;
+	border: 1px solid rgba(28, 25, 23, 0.15);
+	border-radius: var(--r-lg);
+	background: rgba(250, 250, 249, 0.7);
+	padding: var(--space-1);
 }
+
 .seg-btn {
-	@apply px-3 py-1.5 text-sm rounded-lg text-slate-700;
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--text-sm);
+	font-family: var(--font-body);
+	border-radius: var(--r-md);
+	color: var(--ink);
+	background: transparent;
+	border: none;
+	cursor: pointer;
+	transition: background-color var(--duration-fast) var(--ease-out);
 }
-.seg-btn:hover {
-	@apply bg-slate-100;
+
+.seg-btn:hover:not(.seg-active) {
+	background: var(--surface-hover);
 }
+
 .seg-active {
 	background: var(--accent);
 	color: white;
