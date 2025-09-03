@@ -1,26 +1,17 @@
 <script lang="ts">
-	import { cubicOut } from 'svelte/easing';
-	import { createEventDispatcher, onDestroy } from 'svelte';
+	import LoadingOverlay from './LoadingOverlay.svelte';
+	import { createEventDispatcher } from 'svelte';
 
 	const dispatch = createEventDispatcher();
 
-	/** Public API */
+	/** Public API - backward compatibility */
 	export let visible = false;
-	// Let your poller set this: 'idle' | 'queued' | 'running' | 'done' | 'error'
 	export let backendState: 'idle' | 'queued' | 'running' | 'done' | 'error' = 'idle';
-
-	/** Timing & pacing (20s total by default) */
-	export let totalMs = 20000; // average end-to-end time
-	export let holdCap = 96; // max % while backend is still running
-	export let finishMs = 1500; // how long the final 96→100% flourish takes (≤1.5s)
-
-	// Stage proportions (must sum ≈ 1.0). Tuned for steady progress to holdCap
+	export let totalMs = 180000; // 3 minutes for realistic backend timing
+	export let holdCap = 96;
+	export let finishMs = 1500;
 	export let stageFractions = [0.15, 0.20, 0.25, 0.20, 0.15, 0.05];
-
-	// Visual anchors (% targets) the bar lerps between for each stage - steady to ~92-96%
 	export let stageAnchors = [0, 18, 38, 58, 78, 92];
-
-	// Stage copy (clean, journal-style)
 	export let titles = [
 		'Consulting the Atlas…',
 		'Finding the Hidden Gems…',
@@ -38,142 +29,31 @@
 		'Your adventure is almost ready!'
 	];
 
-	/** Internal state */
-	let raf = 0;
-	let startTs = 0;
-	let finishStart = 0;
-	let finishing = false;
-	let progress = 0; // 0–100
-	let baseProgress = 0; // progression based on schedule (uncapped)
-	let stage = 0;
+	// Convert legacy format to new format
+	$: stages = titles.map((title, index) => ({
+		title,
+		subtitle: subtexts[index] || ''
+	}));
 
-	// Precompute durations & cumulative sums
-	const durations = (() => {
-		const t = totalMs;
-		return stageFractions.map((f) => Math.max(300, Math.round(f * t)));
-	})();
-	const cumulative = (() => {
-		const arr = [0];
-		for (const d of durations) arr.push(arr[arr.length - 1] + d);
-		return arr; // length = stages+1
-	})();
-
-	function lerp(a: number, b: number, t: number) {
-		return a + (b - a) * t;
+	function handleFinish() {
+		dispatch('finish');
 	}
 
-	function computeBaseProgress(elapsed: number) {
-		// Identify active stage
-		let i = 0;
-		for (let s = 0; s < durations.length; s++) {
-			if (elapsed < cumulative[s + 1]) {
-				i = s;
-				break;
-			}
-			i = s;
-		}
-		stage = i;
-
-		// How far through this stage?
-		const segStart = cumulative[i];
-		const segEnd = cumulative[i + 1];
-		const segDur = Math.max(1, segEnd - segStart);
-		const segT = Math.min(1, Math.max(0, (elapsed - segStart) / segDur));
-
-		const nextAnchor =
-			i + 1 < stageAnchors.length ? stageAnchors[i + 1] : stageAnchors[stageAnchors.length - 1];
-
-		// While pending, cap the final anchor so we never exceed holdCap
-		const targetAnchor =
-			i === stageAnchors.length - 1 && backendState !== 'done'
-				? Math.min(holdCap, nextAnchor)
-				: Math.min(nextAnchor, holdCap); // Ensure we never exceed holdCap
-
-		const from = stageAnchors[i] ?? 0;
-		const newProgress = lerp(from, targetAnchor, segT);
-		
-		// Monotonic progress: never go backward
-		return Math.max(baseProgress, newProgress);
+	function handleCancel() {
+		dispatch('cancel');
 	}
-
-	function loop(ts: number) {
-		if (!startTs) startTs = ts;
-
-		if (!finishing) {
-			const elapsed = ts - startTs;
-			baseProgress = computeBaseProgress(elapsed);
-			const newProgress = backendState === 'done' ? baseProgress : Math.min(baseProgress, holdCap);
-			// Ensure monotonic progress: never go backward
-			progress = Math.max(progress, newProgress);
-		} else {
-			// Smooth 98→100
-			const t = Math.min(1, (ts - finishStart) / finishMs);
-			const eased = cubicOut(t);
-			progress = lerp(progress, 100, eased);
-			if (t >= 1) {
-				progress = 100;
-				dispatch('finish');
-				stop();
-				return;
-			}
-		}
-
-		raf = requestAnimationFrame(loop);
-	}
-
-	function start() {
-		stop();
-		startTs = 0;
-		finishStart = 0;
-		finishing = false;
-		progress = 0;
-		baseProgress = 0;
-		raf = requestAnimationFrame(loop);
-	}
-
-	function stop() {
-		if (raf) cancelAnimationFrame(raf);
-		raf = 0;
-	}
-
-	// Lifecycle: start/stop with visibility
-	$: if (visible) start();
-	$: if (!visible) stop();
-
-	// When backend completes, run final flourish
-	$: if (visible && backendState === 'done' && !finishing) {
-		finishing = true;
-		finishStart = performance.now();
-		// Ensure we start finishing from at least the cap
-		progress = Math.max(progress, Math.min(baseProgress, holdCap));
-	}
-
-	onDestroy(stop);
 </script>
 
-{#if visible}
-	<div class="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4">
-		<div
-			class="w-full max-w-xl rounded-2xl border border-slate-200 bg-[var(--paper,#f7f5f1)] shadow-xl p-6"
-		>
-			<h3 class="font-heading text-xl sm:text-2xl text-slate-900">Preparing your itinerary…</h3>
-
-			<p class="mt-3 text-base font-heading text-slate-800">
-				{titles[stage] ?? titles[titles.length - 1]}
-			</p>
-			<p class="mt-1 text-sm font-note text-slate-600">
-				{subtexts[stage] ?? subtexts[subtexts.length - 1]}
-			</p>
-
-			<div class="mt-5">
-				<div class="h-3 w-full rounded-full bg-slate-200 overflow-hidden">
-					<div
-						class="h-3 rounded-full bg-slate-900 transition-[width] duration-200"
-						style="width: {progress}%;"
-					></div>
-				</div>
-				<div class="mt-2 text-sm text-slate-600">{Math.round(progress)}%</div>
-			</div>
-		</div>
-	</div>
-{/if}
+<LoadingOverlay 
+	{visible}
+	{backendState}
+	{totalMs}
+	{holdCap}
+	{finishMs}
+	{stageFractions}
+	{stageAnchors}
+	{stages}
+	title="Preparing your itinerary…"
+	on:finish={handleFinish}
+	on:cancel={handleCancel}
+/>

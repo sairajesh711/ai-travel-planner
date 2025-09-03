@@ -2,9 +2,14 @@
 	import '../app.css';
 	import { dev } from '$app/environment';
 	import { inject } from '@vercel/analytics';
+	import { FeatureFlags } from '$lib/utils/feature-flags';
+	import FeatureFlagDebug from '$lib/components/FeatureFlagDebug.svelte';
 
 	// Initialize Vercel Analytics (only in production)
 	inject({ mode: dev ? 'development' : 'production' });
+	
+	// Initialize feature flags
+	FeatureFlags.init();
 </script>
 
 <svelte:head>
@@ -20,3 +25,6 @@
 </svelte:head>
 
 <slot />
+
+<!-- Development Feature Flag Controls -->
+<FeatureFlagDebug />

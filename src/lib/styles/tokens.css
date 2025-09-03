@@ -6,7 +6,7 @@
   --paper: #fafaf9;
   --ink: #1c1917;
   --muted: #78716c;
-  --accent: #0f172a;
+  --accent: #c2410c;
   
   /* Surface layers */
   --surface: rgba(28, 25, 23, 0.02);
@@ -15,9 +15,9 @@
   --surface-selected: rgba(28, 25, 23, 0.08);
   
   /* Accent variations */
-  --accent-light: #475569;
-  --accent-wash: rgba(15, 23, 42, 0.08);
-  --accent-muted: rgba(15, 23, 42, 0.6);
+  --accent-light: #ea580c;
+  --accent-wash: rgba(194, 65, 12, 0.08);
+  --accent-muted: rgba(194, 65, 12, 0.6);
   
   /* Semantic colors */
   --success: #059669;

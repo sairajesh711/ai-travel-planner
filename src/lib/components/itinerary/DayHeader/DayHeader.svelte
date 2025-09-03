@@ -4,9 +4,11 @@
 	import DateDisplay from './DateDisplay.svelte';
 	import WeatherDisplay from './WeatherDisplay.svelte';
 	import BudgetDisplay from '$lib/components/BudgetDisplay.svelte';
+	import BudgetStatusPill from '$lib/components/BudgetStatusPill.svelte';
 	import { InteractionService } from '$lib/stores/interactions';
 	import type { DayPlan } from '$lib/types';
 	import { ANIMATIONS } from '$lib/utils/constants';
+	import { FeatureFlags } from '$lib/utils/feature-flags';
 
 	export let day: DayPlan;
 	export let isSelected = false;
@@ -86,7 +88,11 @@
 		<div class="info-badges">
 			{#if day.budget}
 				<div class="budget-section">
-					<BudgetDisplay budget={day.budget} compact={true} />
+					{#if FeatureFlags.budgetStructured}
+						<BudgetStatusPill budget={day.budget} compact={true} />
+					{:else}
+						<BudgetDisplay budget={day.budget} compact={true} />
+					{/if}
 				</div>
 			{/if}
 
