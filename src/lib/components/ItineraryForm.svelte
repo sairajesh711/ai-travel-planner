@@ -2,6 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import type { ItineraryRequest, BudgetLevel, Pace, Transport } from '$lib/types';
 	import { sanitizeUserInput } from '$lib/utils/security';
+	import { FeatureFlags } from '$lib/utils/feature-flags';
 
 	const dispatch = createEventDispatcher();
 
@@ -19,6 +20,8 @@
 	export let preferred_transport: Transport[] = ['walk', 'public_transit'];
 	export let max_daily_budget: number | null = null;
 	export let home_currency = '';
+	export let arrival_city = '';
+	export let departure_city = '';
 
 	// Interest options (monochrome, “hand-drawn” vibe via stroke SVGs)
 	const INTERESTS: { key: string; label: string; svg: string }[] = [
@@ -146,6 +149,14 @@
 			base.home_currency = sanitizeUserInput(home_currency, 5);
 		}
 
+		if (FeatureFlags.hybridUI && arrival_city) {
+			base.arrival_city = sanitizeUserInput(arrival_city, 100);
+		}
+
+		if (FeatureFlags.hybridUI && departure_city) {
+			base.departure_city = sanitizeUserInput(departure_city, 100);
+		}
+
 		if (end_date) {
 			base.end_date = end_date;
 		} else {
@@ -156,39 +167,49 @@
 	}
 </script>
 
-<form class="card p-6 max-w-xl card-interactive card-form" on:submit|preventDefault={submit}>
+<form class="form-section" on:submit|preventDefault={submit}>
+	<div class="form-section-header">
+		<h2 class="form-section-title">✈️ Plan Your Journey</h2>
+		<p class="form-section-subtitle">Tell us about your dream destination</p>
+	</div>
+	
 	<!-- Destination -->
-	<label class="block text-sm font-medium mb-2" for="dest">Where are you going?</label>
-	<input
-		id="dest"
-		class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
-		type="text"
-		placeholder="e.g., Paris, Durban, Kyoto"
-		bind:value={destination}
-		on:input={() => dispatch('destinationChange', destination)}
-		autocomplete="off"
+	<div class="field-group">
+		<label class="field-label required" for="dest">Where are you going?</label>
+		<input
+			id="dest"
+			class="field-input"
+			type="text"
+			placeholder="e.g., Paris, Durban, Kyoto"
+			bind:value={destination}
+			on:input={() => dispatch('destinationChange', destination)}
+			autocomplete="off"
 		spellcheck="false"
 		required
-	/>
-	<p class="mt-2 text-xs helper-text">The background sketch adapts as you type.</p>
+		/>
+		<p class="field-hint">The background sketch adapts as you type</p>
+	</div>
 
 	<!-- Dates -->
-	<div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-		<div>
-			<label class="block text-sm font-medium mb-2" for="start">Start date</label>
+	<div class="field-row">
+		<div class="field-group">
+			<label class="field-label required" for="start">Start date</label>
 			<input
 				id="start"
-				class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+				class="field-input"
 				type="date"
 				bind:value={start_date}
 				required
 			/>
 		</div>
-		<div>
-			<label class="block text-sm font-medium mb-2" for="end">End date (or leave blank)</label>
+		<div class="field-group">
+			<label class="field-label" for="end">
+				End date
+				<span class="field-optional">(optional)</span>
+			</label>
 			<input
 				id="end"
-				class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+				class="field-input"
 				type="date"
 				bind:value={end_date}
 				min={start_date}
@@ -198,26 +219,27 @@
 
 	<!-- Duration if no end date -->
 	{#if !end_date}
-		<div class="mt-4">
-			<label class="block text-sm font-medium mb-2" for="dur">Trip length (days)</label>
+		<div class="field-group">
+			<label class="field-label" for="dur">Trip length (days)</label>
 			<input
 				id="dur"
-				class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+				class="field-input"
 				type="number"
 				min="1"
 				max="30"
 				bind:value={duration_days}
 			/>
+			<p class="field-hint">Between 1-30 days</p>
 		</div>
 	{/if}
 
 	<!-- Interests grid -->
-	<div class="mt-6">
-		<div class="flex items-baseline justify-between">
-			<span class="block text-sm font-medium">Interests</span>
-			<span class="text-xs helper-text">Pick a few that fit your vibe</span>
+	<div class="field-group">
+		<div class="field-label-row">
+			<span class="field-label">Interests</span>
+			<span class="field-optional">Pick a few that fit your vibe</span>
 		</div>
-		<div class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
+		<div class="chips-grid">
 			{#each INTERESTS as it}
 				<button
 					type="button"
@@ -237,10 +259,10 @@
 	</div>
 
 	<!-- Budget & pace segmented controls -->
-	<div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-		<div>
-			<span class="block text-sm font-medium">Budget</span>
-			<div class="seg mt-2" role="group" aria-label="Budget level">
+	<div class="field-row">
+		<div class="field-group">
+			<span class="field-label">Budget</span>
+			<div class="seg" role="group" aria-label="Budget level">
 				{#each [['shoestring', 'Budget'], ['moderate', 'Moderate'], ['luxury', 'Luxury']] as [key, label]}
 					<button
 						type="button"
@@ -250,9 +272,9 @@
 				{/each}
 			</div>
 		</div>
-		<div>
-			<span class="block text-sm font-medium">Pace</span>
-			<div class="seg mt-2" role="group" aria-label="Trip pace">
+		<div class="field-group">
+			<span class="field-label">Pace</span>
+			<div class="seg" role="group" aria-label="Trip pace">
 				{#each [['relaxed', 'Relaxed'], ['balanced', 'Balanced'], ['packed', 'Packed']] as [key, label]}
 					<button
 						type="button"
@@ -265,15 +287,15 @@
 	</div>
 
 	<!-- Advanced -->
-	<details class="mt-6 rounded-2xl border border-slate-200 bg-white/70 p-4 open:shadow-sm">
-		<summary class="cursor-pointer font-medium text-slate-800">Advanced options</summary>
+	<details class="field-collapsible">
+		<summary class="field-collapsible-trigger">Advanced options</summary>
 
-		<div class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-			<div class="sm:col-span-1">
-				<label class="block text-sm font-medium mb-2" for="trav">Travelers</label>
+		<div class="field-row-advanced">
+			<div class="field-group">
+				<label class="field-label" for="trav">Travelers</label>
 				<input
 					id="trav"
-					class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+					class="field-input"
 					type="number"
 					min="1"
 					max="12"
@@ -281,10 +303,10 @@
 				/>
 			</div>
 
-			<div class="sm:col-span-2">
-				<span class="block text-sm font-medium">Preferred transport</span>
+			<div class="field-group field-group-wide">
+				<span class="field-label">Preferred transport</span>
 				<div
-					class="mt-2 flex flex-wrap gap-2"
+					class="chips-row"
 					role="group"
 					aria-label="Preferred transport methods"
 				>
@@ -313,12 +335,12 @@
 			</div>
 		</div>
 
-		<div class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-			<div>
-				<label class="block text-sm font-medium mb-2" for="home_ccy">Home currency</label>
+		<div class="field-row-advanced">
+			<div class="field-group">
+				<label class="field-label" for="home_ccy">Home currency</label>
 				<select
 					id="home_ccy"
-					class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+					class="field-input"
 					bind:value={home_currency}
 				>
 					<option value="" disabled selected hidden>Select</option>
@@ -333,11 +355,11 @@
 					<!-- add more as needed -->
 				</select>
 			</div>
-			<div class="sm:col-span-2">
-				<label class="block text-sm font-medium mb-2" for="mdb">Max daily budget (optional)</label>
+			<div class="field-group field-group-wide">
+				<label class="field-label" for="mdb">Max daily budget <span class="field-optional">(optional)</span></label>
 				<input
 					id="mdb"
-					class="w-full rounded-2xl border border-slate-300 bg-stone-100 px-4 py-3 outline-none focus:ring-2 focus:ring-slate-300 text-base"
+					class="field-input"
 					type="number"
 					min="0"
 					step="1"
@@ -346,9 +368,38 @@
 				/>
 			</div>
 		</div>
+
+		<!-- Hybrid Powerhouse: Arrival/Departure Cities -->
+		{#if FeatureFlags.hybridUI}
+			<div class="field-row-advanced">
+				<div class="field-group">
+					<label class="field-label" for="arrival_city">Arrival city <span class="field-optional">(optional)</span></label>
+					<input
+						id="arrival_city"
+						class="field-input"
+						type="text"
+						bind:value={arrival_city}
+						placeholder="e.g., London, Tokyo"
+						autocomplete="off"
+					/>
+				</div>
+				<div class="field-group">
+					<label class="field-label" for="departure_city">Departure city <span class="field-optional">(optional)</span></label>
+					<input
+						id="departure_city"
+						class="field-input"
+						type="text"
+						bind:value={departure_city}
+						placeholder="e.g., Paris, Osaka"
+						autocomplete="off"
+					/>
+				</div>
+			</div>
+			<p class="field-hint">Help optimize multi-city or linear travel patterns</p>
+		{/if}
 	</details>
 
-	<div class="mt-6 flex items-center justify-end gap-3">
+	<div class="form-actions">
 		<button type="submit" class="btn btn-primary">Plan My Adventure</button>
 	</div>
 </form>

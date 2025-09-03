@@ -114,6 +114,20 @@ export type Meta = {
 	generator: string;
 };
 
+export type TripArchitecture = {
+	pattern: "single_base" | "multi_hub" | "linear";
+	looped: boolean;
+	hubs?: {
+		name: string;
+		nights: number;
+		arrival_day: number;
+		departure_day: number;
+		rationale: string;
+	}[];
+	legs?: { from: string; to: string; days: number }[];
+	rationale: string; // Overall trip rationale
+};
+
 export type ItineraryResponse = {
 	destination: string;
 	start_date: string;
@@ -125,6 +139,7 @@ export type ItineraryResponse = {
 	interests: string[];
 	daily_plan: DayPlan[];
 	logistics?: Logistics | null;
+	trip_architecture?: TripArchitecture | null; // New optional field
 	meta: Meta;
 };
 
@@ -147,4 +162,6 @@ export interface ItineraryRequest {
 	// NEW
 	home_currency?: string; // e.g., "GBP"
 	max_daily_budget?: number; // in home_currency
+	arrival_city?: string; // Hybrid Powerhouse feature
+	departure_city?: string; // Hybrid Powerhouse feature
 }

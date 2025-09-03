@@ -7,6 +7,7 @@
 	import ViewToggle from '$lib/components/ViewToggle.svelte';
 	import MapView from '$lib/components/MapView.svelte';
 	import DisclaimerBanner from '$lib/components/DisclaimerBanner.svelte';
+	import TripArchitectureDisplay from '$lib/components/TripArchitectureDisplay.svelte';
 	import { ui, itinerary } from '$lib/stores';
 	import type { ItineraryResponse } from '$lib/types';
 
@@ -134,6 +135,8 @@
 								? 's'
 								: ''}
 						</p>
+						<!-- Trip Architecture Display -->
+						<TripArchitectureDisplay architecture={currentItinerary.trip_architecture} />
 					</div>
 
 					<div class="w-20"></div>
