@@ -2,7 +2,7 @@
 export class FeatureFlags {
 	private static flags: Record<string, boolean> = {
 		// Hybrid Powerhouse UI features
-		ATLAS_UI_HYBRID: false, // Master flag for all HP features
+		ATLAS_UI_HYBRID: true, // Master flag for all HP features - enabled by default
 		HP_UI_PATTERN_BADGES: false,
 		HP_UI_ALT_BUTTON: false,
 		HP_UI_BUDGET_STRUCT: false,
