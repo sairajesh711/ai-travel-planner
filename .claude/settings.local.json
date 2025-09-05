@@ -4,7 +4,8 @@
       "Bash(npm run format:*)",
       "Bash(git remote set-head:*)",
       "Bash(npm run check:*)",
-      "Bash(npm run build:*)"
+      "Bash(npm run build:*)",
+      "Bash(grep:*)"
     ],
     "deny": [],
     "ask": []

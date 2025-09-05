@@ -1,15 +1,19 @@
 <script lang="ts">
 	import Loading from '$lib/components/LoadingAnimation.svelte';
-	import ItineraryForm from '$lib/components/ItineraryForm.svelte';
-	import { postItinerary, type JobState } from '$lib/api';
+	import ItineraryFormSimple from '$lib/components/ItineraryFormSimple.svelte';
+	import GenerationOrchestrator from '$lib/components/GenerationOrchestrator.svelte';
+	import { createHybridItinerary, postItinerary, type JobState } from '$lib/api';
 	import { itinerary } from '$lib/stores';
 	import { resolveArtwork } from '$lib/artwork';
 	import { goto } from '$app/navigation';
-	import type { ItineraryRequest } from '$lib/types';
+	import { FeatureFlags } from '$lib/utils/feature-flags';
+	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 
-	// Loader state
+	// Generation state
+	let generationState: 'form' | 'generating' | 'complete' = 'form';
+	let currentJobId: string | null = null;
 	let loading = false;
-	let backendState: JobState = 'idle'; // 'idle' | 'queued' | 'running' | 'done' | 'error'
+	let backendState: JobState = 'queued'; // Fallback for non-hybrid flow
 
 	// Artwork reacts to the destination being typed
 	let destForArt = '';
@@ -18,18 +22,30 @@
 	async function handleFormSubmit(e: CustomEvent<Partial<ItineraryRequest>>) {
 		const payload = e.detail;
 
-		loading = true;
-		backendState = 'queued';
-
-		try {
-			const result = await postItinerary(payload as ItineraryRequest, (s) => (backendState = s));
-			itinerary.set(result);
-			// Wait a tick to ensure store update propagates before navigation
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		} catch (err) {
-			console.error(err);
-			backendState = 'error';
-			loading = false;
+		if (FeatureFlags.hybridUI) {
+			// New hybrid generation flow
+			try {
+				const { job_id } = await createHybridItinerary(payload as ItineraryRequest);
+				currentJobId = job_id;
+				generationState = 'generating';
+				console.log('🚀 Started hybrid generation with job:', job_id);
+			} catch (err) {
+				console.error('❌ Failed to start hybrid generation:', err);
+				// Could show error state or fallback to old flow
+			}
+		} else {
+			// Fallback to original flow for compatibility
+			loading = true;
+			backendState = 'queued';
+			try {
+				const result = await postItinerary(payload as ItineraryRequest, (s) => (backendState = s));
+				itinerary.set(result);
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			} catch (err) {
+				console.error(err);
+				backendState = 'error';
+				loading = false;
+			}
 		}
 	}
 
@@ -43,6 +59,33 @@
 		if ($itinerary) {
 			goto('/itinerary');
 		}
+	}
+
+	// Handle hybrid generation completion
+	function handleGenerationComplete(event: CustomEvent<ItineraryResponse>) {
+		const result = event.detail;
+		itinerary.set(result);
+		generationState = 'complete';
+		console.log('✅ Generation complete, navigating to itinerary');
+		// Navigate to full itinerary view
+		goto('/itinerary');
+	}
+
+	// Handle early access (skeleton preview)
+	function handleEarlyAccess(event: CustomEvent) {
+		const { skeleton, quality, jobId } = event.detail;
+		console.log('🔍 Early access requested for skeleton:', { skeleton, quality, jobId });
+		// For now, could save skeleton and navigate to a preview page
+		// or continue showing the skeleton while generation completes
+	}
+
+	// Handle retry
+	function handleRetry(event: CustomEvent) {
+		const { jobId } = event.detail;
+		console.log('🔄 Retry requested for job:', jobId);
+		// Reset to form state for now
+		generationState = 'form';
+		currentJobId = null;
 	}
 </script>
 
@@ -60,25 +103,28 @@
 
 	<!-- Main Content Grid - 12 Columns -->
 	<main class="main-grid">
-		<!-- Content Area: Columns 1-6 -->
+		<!-- Content Area: Soft Focus Form -->
 		<section class="content-area">
-			<!-- Hero Section -->
-			<header class="hero-section">
-				<h1 class="hero-headline">
-					<span class="headline-primary">Atlas Draft</span>
-				</h1>
-				<p class="hero-description">
-					Your handcrafted, intelligent travel journal.
-				</p>
-			</header>
-
-			<!-- Form Section -->
-			<section class="form-container">
-				<div class="form-header">
-					<h2 class="form-title">Where to next?</h2>
+			<!-- Form or Generation Section -->
+			{#if generationState === 'form'}
+				<div class="form-container">
+					<ItineraryFormSimple 
+						bind:destination={destForArt}
+						on:submit={handleFormSubmit} 
+						on:destinationChange={onDestChange}
+					/>
 				</div>
-				<ItineraryForm on:submitForm={handleFormSubmit} on:destinationChange={onDestChange} />
-			</section>
+			{:else if generationState === 'generating' && currentJobId}
+				<section class="generation-container">
+					<GenerationOrchestrator 
+						jobId={currentJobId}
+						showDebugInfo={false}
+						on:complete={handleGenerationComplete}
+						on:earlyAccess={handleEarlyAccess}
+						on:retry={handleRetry}
+					/>
+				</section>
+			{/if}
 		</section>
 
 		<!-- Breathing Room: Columns 7-12 (Empty space for artwork) -->
@@ -136,8 +182,10 @@
 	</section>
 </div>
 
-<!-- Clean, monotonic, ~3min loader for AI processing -->
-<Loading visible={loading} {backendState} totalMs={180000} holdCap={96} on:finish={handleFinish} />
+<!-- Fallback loader for non-hybrid flow -->
+{#if !FeatureFlags.hybridUI}
+	<Loading visible={loading} {backendState} totalMs={180000} holdCap={96} on:finish={handleFinish} />
+{/if}
 
 <style>
 	/* 12-COLUMN GRID SYSTEM - Precise Layout Control */
@@ -222,12 +270,8 @@
 	/* Content Area - Left Column (60%) */
 	.content-area {
 		grid-column: 1; /* First column in asymmetrical layout */
-		display: flex;
-		flex-direction: column;
-		gap: 3rem;
-		max-width: 100%;
-		/* Ensure proper content containment */
-		padding-right: 1rem;
+		background: transparent;
+		padding: 0;
 	}
 
 	/* Artwork Space - Right Column (40%) */
@@ -279,52 +323,25 @@
 		transform: rotate(-0.5deg); /* Subtle handwritten angle */
 	}
 
-	/* Form Container - Card-less Paper Integration */
+	/* Form Container - Clean transparent wrapper */
 	.form-container {
-		/* Seamlessly integrated with paper background */
-		background: var(--paper);
-		/* Subtle top border for definition */
-		border-top: 1px solid rgba(28, 25, 23, 0.1);
-		/* Slight background variation for gentle indentation feel */
-		background-color: rgba(250, 250, 249, 0.7);
-		border-radius: 0; /* No card borders */
-		padding: 2.5rem 0; /* Top/bottom padding only */
+		background: transparent;
+		padding: 0;
 		position: relative;
-		/* Gentle inset shadow for journal page depth */
-		box-shadow: inset 0 1px 3px rgba(28, 25, 23, 0.08);
-		transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	}
 
-	.form-container:focus-within {
-		/* Subtle accent border when any input is focused */
-		border-top-color: var(--accent);
-		background-color: rgba(250, 250, 249, 0.9);
-		box-shadow: 
-			inset 0 1px 3px rgba(28, 25, 23, 0.08),
-			inset 0 3px 0 var(--accent);
+	/* Generation Container - Simple styling */
+	.generation-container {
+		background: transparent;
+		padding: 0;
 	}
 
-	/* Form Header */
-	.form-header {
-		margin-bottom: 1.5rem;
-	}
-
-	.form-title {
-		/* Caveat - Artistic personality for form prompt */
-		font-family: 'Caveat', cursive;
-		font-size: 1.375rem;
-		font-weight: 500;
-		color: var(--accent); /* Design system accent color */
-		margin: 0;
-		transform: rotate(-0.3deg);
-	}
-
-	/* Features Section - Below the fold */
+	/* Features Section - Better integration with main content */
 	.features-section {
-		background: rgba(15, 23, 42, 0.4);
-		backdrop-filter: blur(8px);
+		background: linear-gradient(135deg, rgba(194, 65, 12, 0.05) 0%, rgba(194, 65, 12, 0.02) 100%);
+		border-top: 1px solid rgba(194, 65, 12, 0.1);
 		padding: 4rem 2rem;
-		margin-top: 2rem;
+		margin-top: 4rem;
 	}
 
 	.features-grid {
@@ -336,26 +353,27 @@
 	}
 
 	.feature-card {
-		text-align: center;
+		text-align: left;
 		padding: 2rem 1.5rem;
-		background: rgba(30, 41, 59, 0.6);
+		background: rgba(255, 255, 255, 0.7);
 		border-radius: 16px;
-		border: 1px solid rgba(248, 250, 252, 0.08);
+		border: 1px solid rgba(194, 65, 12, 0.1);
 		transition: all 0.3s ease;
+		backdrop-filter: blur(10px);
 	}
 
 	.feature-card:hover {
-		transform: translateY(-4px);
-		background: rgba(30, 41, 59, 0.8);
-		border-color: rgba(249, 115, 22, 0.2);
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+		transform: translateY(-2px);
+		background: rgba(255, 255, 255, 0.9);
+		border-color: rgba(194, 65, 12, 0.3);
+		box-shadow: 0 8px 24px rgba(194, 65, 12, 0.1);
 	}
 
 	.feature-icon {
 		width: 48px;
 		height: 48px;
-		margin: 0 auto 1.5rem;
-		color: #f97316; /* Burnt orange accent */
+		margin: 0 0 1.5rem 0;
+		color: var(--accent, #C2410C);
 		opacity: 0.9;
 	}
 
@@ -365,31 +383,19 @@
 	}
 
 	.feature-title {
-		/* Roboto - Structural foundation for headings */
-		font-family:
-			'Roboto',
-			-apple-system,
-			BlinkMacSystemFont,
-			system-ui,
-			sans-serif;
+		font-family: var(--font-heading, system-ui), sans-serif;
 		font-size: 1.25rem;
 		font-weight: 600;
-		color: #f8fafc;
+		color: var(--ink, #1C1917);
 		margin: 0 0 1rem 0;
 		letter-spacing: -0.01em;
 	}
 
 	.feature-description {
-		/* Inter - Voice of clarity for body text */
-		font-family:
-			'Inter',
-			-apple-system,
-			BlinkMacSystemFont,
-			system-ui,
-			sans-serif;
+		font-family: var(--font-body, system-ui), sans-serif;
 		font-size: 0.95rem;
 		line-height: 1.6;
-		color: #cbd5e1;
+		color: var(--muted, #78716C);
 		margin: 0;
 		opacity: 0.9;
 	}
@@ -429,9 +435,6 @@
 			grid-column: 9 / 13; /* Spans columns 9-12 */
 		}
 
-		.form-container {
-			padding: 2rem;
-		}
 	}
 
 	@media (max-width: 768px) {
@@ -478,9 +481,6 @@
 			padding: 1rem;
 		}
 
-		.form-container {
-			padding: 1.5rem;
-		}
 
 		.headline-primary {
 			font-size: clamp(2.5rem, 8vw, 3.5rem);
@@ -497,10 +497,6 @@
 			filter: invert(1) brightness(1.8) contrast(2);
 		}
 
-		.form-container {
-			background: rgba(15, 23, 42, 0.95);
-			border: 2px solid rgba(248, 250, 252, 0.4);
-		}
 	}
 
 	/* Reduced Motion */
@@ -509,9 +505,6 @@
 			transition: none;
 		}
 
-		.form-container {
-			transition: border-color 0.1s ease;
-		}
 
 		.grid-container:hover .artwork-image {
 			transform: translateX(var(--art-nudge, 0));

@@ -1,5 +1,5 @@
 // src/lib/api.ts
-import type { ItineraryRequest, ItineraryResponse } from './types';
+import type { ItineraryRequest, ItineraryResponse, HybridJobResponse, HybridJobStatus } from './types';
 import { sanitizeUserInput, apiRateLimiter } from './utils/security';
 import { API_CONFIG, testApiEndpoint, getAllApiEndpoints } from './config';
 
@@ -445,4 +445,111 @@ async function waitForJob(
 			intervalMs = Math.min(intervalMs + 500, 3000);
 		}
 	}
+}
+
+// === NEW HYBRID SKELETON PREVIEW API ===
+
+/**
+ * Enhanced sanitize for hybrid itinerary request with new fields
+ */
+function sanitizeHybridItineraryRequest(payload: ItineraryRequest): ItineraryRequest {
+	const sanitized = sanitizeItineraryRequest(payload);
+	
+	// Add hybrid-specific field sanitization
+	if (payload.arrival_city) {
+		sanitized.arrival_city = sanitizeUserInput(payload.arrival_city, 100);
+	}
+	if (payload.departure_city) {
+		sanitized.departure_city = sanitizeUserInput(payload.departure_city, 100);
+	}
+	
+	return sanitized;
+}
+
+/**
+ * Create hybrid itinerary job - returns immediately with job_id
+ * Uses NEW /generate_hybrid_itinerary endpoint
+ */
+export async function createHybridItinerary(
+	payload: ItineraryRequest,
+	signal?: AbortSignal
+): Promise<{ job_id: string }> {
+	// Enhanced rate limiting with browser fingerprinting
+	const sessionId = generateSessionId();
+	if (!apiRateLimiter.isAllowed(sessionId)) {
+		throw new Error('🛡️ Rate limit exceeded. Please wait before trying again.');
+	}
+
+	// Comprehensive input sanitization
+	const sanitizedPayload = sanitizeHybridItineraryRequest(payload);
+	
+	// Security validation
+	if (!sanitizedPayload.destination?.trim()) {
+		throw new Error('🚨 Invalid destination provided');
+	}
+
+	console.log('🔒 Creating hybrid itinerary job with sanitized payload');
+	
+	// Create job with NEW hybrid endpoint
+	const createResponse = await withTimeout(
+		createJobWithRetry(`${API_BASE}/generate_hybrid_itinerary`, sanitizedPayload, signal),
+		15000,
+		'create hybrid itinerary job'
+	);
+
+	if (!createResponse.ok) {
+		const text = await createResponse.text().catch(() => '');
+		throw new Error(`Hybrid job create failed (${createResponse.status}): ${text}`);
+	}
+
+	const createJson = await createResponse.json();
+	const jobId = createJson.job_id || createJson.id;
+	if (!jobId) throw new Error('Hybrid job create succeeded but no job_id was returned');
+
+	return { job_id: jobId };
+}
+
+/**
+ * Poll hybrid job status - gets skeleton preview and final result
+ * Uses GET /jobs/{job_id} with enhanced response structure
+ */
+export async function pollHybridJob(
+	jobId: string,
+	signal?: AbortSignal
+): Promise<HybridJobResponse> {
+	const pollResponse = await withTimeout(
+		fetch(`${API_BASE}/jobs/${jobId}?_t=${Date.now()}`, {
+			method: 'GET',
+			headers: {
+				'Accept': 'application/json'
+			},
+			mode: 'cors',
+			credentials: 'omit',
+			cache: 'no-store',
+			signal
+		}),
+		12000,
+		'poll hybrid job status'
+	);
+
+	if (!pollResponse.ok) {
+		if (pollResponse.status === 404) {
+			throw new Error('Job not found or expired');
+		}
+		const text = await pollResponse.text().catch(() => '');
+		throw new Error(`Job poll failed (${pollResponse.status}): ${text}`);
+	}
+
+	const job = await pollResponse.json();
+	
+	// Transform backend response to match our HybridJobResponse interface
+	return {
+		id: job.id || jobId,
+		status: job.status as HybridJobStatus,
+		skeleton: job.skeleton || null,
+		quality: job.quality || null,
+		result: job.result || null,
+		error: job.error || null,
+		updated_at: job.updated_at || new Date().toISOString()
+	};
 }

@@ -164,4 +164,41 @@ export interface ItineraryRequest {
 	max_daily_budget?: number; // in home_currency
 	arrival_city?: string; // Hybrid Powerhouse feature
 	departure_city?: string; // Hybrid Powerhouse feature
+	preferred_pattern?: 'single_base' | 'multi_hub' | 'linear'; // Trip pattern preference
+}
+
+// === SKELETON PREVIEW TYPES ===
+export type HybridJobStatus = 'queued' | 'skeleton_ready' | 'filling' | 'done' | 'error';
+
+
+export interface SkeletonTimeline {
+	day_index: number;
+	date: string;
+	base_location: string;
+	is_travel_day: boolean;
+	travel_from?: string | null;
+	travel_to?: string | null;
+}
+
+export interface SkeletonPreview {
+	architecture: TripArchitecture;
+	timeline: SkeletonTimeline[];
+	unique_bases: string[];
+}
+
+export interface QualityAssessment {
+	score: number;
+	preview_mode: 'full' | 'text' | 'none';
+	strengths: string[];
+	issues: string[];
+}
+
+export interface HybridJobResponse {
+	id: string;
+	status: HybridJobStatus;
+	skeleton?: SkeletonPreview | null;
+	quality?: QualityAssessment | null;
+	result?: ItineraryResponse | null;
+	error?: string | null;
+	updated_at: string;
 }
