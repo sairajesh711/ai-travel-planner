@@ -144,7 +144,7 @@ export type ItineraryResponse = {
 };
 
 // Strong typing for form values
-export type BudgetLevel = 'shoestring' | 'moderate' | 'luxury';
+export type BudgetLevel = 'shoestring' | 'moderate' | 'comfortable' | 'luxury';
 export type Pace = 'relaxed' | 'balanced' | 'packed';
 export type Transport = 'walk' | 'public_transit' | 'car' | 'train' | 'bike' | 'rideshare';
 

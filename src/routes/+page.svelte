@@ -23,15 +23,18 @@
 		const payload = e.detail;
 
 		if (FeatureFlags.hybridUI) {
-			// New hybrid generation flow
+			// New hybrid generation flow with instant navigation
 			try {
 				const { job_id } = await createHybridItinerary(payload as ItineraryRequest);
-				currentJobId = job_id;
-				generationState = 'generating';
 				console.log('🚀 Started hybrid generation with job:', job_id);
+				
+				// Instant navigation to dedicated generation page
+				goto(`/generating/${job_id}`);
 			} catch (err) {
 				console.error('❌ Failed to start hybrid generation:', err);
-				// Could show error state or fallback to old flow
+				// Show error on current page, don't navigate
+				generationState = 'form';
+				alert('Failed to start generation. Please try again.');
 			}
 		} else {
 			// Fallback to original flow for compatibility

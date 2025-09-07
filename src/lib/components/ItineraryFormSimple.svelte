@@ -15,7 +15,7 @@
 
 	// Form extras
 	export let interests: string[] = [];
-	export let budget_level: BudgetLevel = 'moderate';
+	export let budget_level: BudgetLevel = 'comfortable';
 	export let pace: Pace = 'balanced';
 	export let travelers_count = 1;
 	export let preferred_transport: Transport[] = ['walk', 'public_transit'];
@@ -251,7 +251,7 @@
 				<div class="input-group">
 					<label>Budget style</label>
 					<div class="options">
-						{#each [['shoestring', 'Budget'], ['moderate', 'Moderate'], ['luxury', 'Luxury']] as [key, label]}
+						{#each [['shoestring', 'Budget'], ['moderate', 'Moderate'], ['comfortable', 'Comfortable'], ['luxury', 'Luxury']] as [key, label]}
 							<button
 								type="button"
 								class="option-btn"

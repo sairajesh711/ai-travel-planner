@@ -18,7 +18,8 @@ type JobEnvelope = {
 	error?: unknown;
 };
 
-const API_BASE = API_CONFIG.baseUrl;
+// Ensure no trailing slash to prevent double slash in URLs
+const API_BASE = API_CONFIG.baseUrl.replace(/\/+$/, '');
 
 /**
  * Create job with multiple fallback strategies to handle various CORS scenarios
@@ -156,7 +157,9 @@ function sanitizeItineraryRequest(payload: ItineraryRequest): ItineraryRequest {
 	// Security: Remove any unexpected properties
 	const allowedKeys = [
 		'destination', 'interests', 'home_currency', 'travelers_count', 
-		'duration_days', 'max_daily_budget', 'start_date', 'end_date'
+		'duration_days', 'max_daily_budget', 'start_date', 'end_date',
+		'budget_level', 'pace', 'language', 'preferred_transport',
+		'arrival_city', 'departure_city'
 	];
 	
 	Object.keys(sanitized).forEach(key => {
@@ -455,13 +458,15 @@ async function waitForJob(
 function sanitizeHybridItineraryRequest(payload: ItineraryRequest): ItineraryRequest {
 	const sanitized = sanitizeItineraryRequest(payload);
 	
-	// Add hybrid-specific field sanitization
+	// Add hybrid-specific field sanitization (now supported by backend)
 	if (payload.arrival_city) {
 		sanitized.arrival_city = sanitizeUserInput(payload.arrival_city, 100);
 	}
 	if (payload.departure_city) {
 		sanitized.departure_city = sanitizeUserInput(payload.departure_city, 100);
 	}
+	// Remove preferred_pattern - not yet supported
+	delete sanitized.preferred_pattern;
 	
 	return sanitized;
 }
