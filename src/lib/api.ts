@@ -1,5 +1,24 @@
 // src/lib/api.ts
-import type { ItineraryRequest, ItineraryResponse, HybridJobResponse, HybridJobStatus } from './types';
+import type { ItineraryRequest, ItineraryResponse, HybridJobResponse, HybridJobStatus, SkeletonPreview, QualityAssessment } from './types';
+
+// === STREAMING API TYPES ===
+
+export interface StreamingState {
+	stage: 'analyzing' | 'skeleton_ready' | 'generating' | 'complete' | 'error';
+	message: string;
+	progress: number;
+	skeleton?: SkeletonPreview;
+	quality?: QualityAssessment;
+	itinerary?: ItineraryResponse;
+	error?: string;
+	canRetry?: boolean;
+}
+
+export interface StreamingCallbacks {
+	onUpdate: (state: StreamingState) => void;
+	onComplete: (itinerary: ItineraryResponse) => void;
+	onError: (error: string, skeleton?: SkeletonPreview) => void;
+}
 import { sanitizeUserInput, apiRateLimiter } from './utils/security';
 import { API_CONFIG, testApiEndpoint, getAllApiEndpoints } from './config';
 
@@ -450,30 +469,324 @@ async function waitForJob(
 	}
 }
 
-// === NEW HYBRID SKELETON PREVIEW API ===
+// === STREAMING GENERATION API ===
 
 /**
- * Enhanced sanitize for hybrid itinerary request with new fields
+ * Generate itinerary with Server-Sent Events streaming
+ * Single-button auto-flow: skeleton appears quickly → progress → full itinerary
  */
-function sanitizeHybridItineraryRequest(payload: ItineraryRequest): ItineraryRequest {
+export async function generateItineraryStream(
+	payload: ItineraryRequest,
+	callbacks: StreamingCallbacks,
+	signal?: AbortSignal
+): Promise<void> {
+	// Enhanced rate limiting with browser fingerprinting
+	const sessionId = generateSessionId();
+	if (!apiRateLimiter.isAllowed(sessionId)) {
+		throw new Error('🛡️ Rate limit exceeded. Please wait before trying again.');
+	}
+
+	// Comprehensive input sanitization
+	const sanitizedPayload = sanitizeSkeletonRequest(payload);
+	
+	// Security validation
+	if (!sanitizedPayload.destination?.trim()) {
+		throw new Error('🚨 Invalid destination provided');
+	}
+
+	console.log('🚀 Starting streaming itinerary generation');
+	
+	// Initial progress state
+	callbacks.onUpdate({
+		stage: 'analyzing',
+		message: 'Analyzing your destination...',
+		progress: 0
+	});
+
+	// Use fetch with streaming response (since EventSource doesn't support POST)
+	try {
+		const response = await fetch(`${API_BASE}/generate_itinerary_stream`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'text/event-stream',
+				'X-Atlas-Api-Version': 'v2-stream',
+				...API_CONFIG.headers
+			},
+			body: JSON.stringify(sanitizedPayload),
+			signal
+		});
+
+		if (!response.ok) {
+			const text = await response.text().catch(() => '');
+			throw new Error(`Stream failed (${response.status}): ${text}`);
+		}
+
+		const reader = response.body?.getReader();
+		if (!reader) {
+			throw new Error('No response stream available');
+		}
+
+		const decoder = new TextDecoder();
+		let buffer = '';
+		let skeleton: SkeletonPreview | undefined;
+
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				
+				if (done) break;
+				
+				buffer += decoder.decode(value, { stream: true });
+				const lines = buffer.split('\n');
+				buffer = lines.pop() || '';
+
+				for (const line of lines) {
+					if (!line.trim()) continue;
+					
+					// Parse SSE format: "event: type" and "data: json"
+					if (line.startsWith('event: ')) {
+						const eventType = line.substring(7);
+						continue;
+					}
+					
+					if (line.startsWith('data: ')) {
+						try {
+							const data = JSON.parse(line.substring(6));
+							// Determine event type from the previous line or data content
+							const eventType = data.stage || 'progress';
+							
+							await handleStreamEvent({
+								type: eventType === 'planning' ? 'progress' : 
+								      eventType === 'generating' ? 'progress_update' : 
+								      data.architecture ? 'skeleton' : 
+								      data.itinerary ? 'complete' : 'progress',
+								...data
+							}, callbacks, skeleton);
+							
+							// Store skeleton when received
+							if (data.architecture) {
+								skeleton = data;
+							}
+						} catch (parseError) {
+							console.warn('Failed to parse stream event:', line, parseError);
+						}
+					}
+				}
+			}
+		} finally {
+			reader.releaseLock();
+		}
+
+	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : 'Generation failed';
+		callbacks.onError(errorMessage, skeleton);
+		throw error;
+	}
+}
+
+/**
+ * Handle individual stream events with user-focused updates
+ */
+async function handleStreamEvent(
+	data: any, 
+	callbacks: StreamingCallbacks, 
+	currentSkeleton?: SkeletonPreview
+) {
+	switch (data.type) {
+		case 'progress':
+			callbacks.onUpdate({
+				stage: 'analyzing',
+				message: data.message || 'Processing your trip...',
+				progress: Math.max(0, Math.min(100, data.progress || 0)),
+				skeleton: currentSkeleton
+			});
+			break;
+
+		case 'skeleton':
+			const skeleton = {
+				architecture: data.architecture,
+				timeline: data.timeline,
+				unique_bases: data.unique_bases
+			};
+			const quality = data.quality;
+			
+			// Focus on user value: speed and quality, not technical details
+			const isHighQuality = quality?.score >= 85;
+			const isOptimized = data.tokens_saved || data.generation_method === 'deterministic';
+			const message = isOptimized && isHighQuality
+				? 'Great trip structure found! Adding detailed activities...'
+				: isHighQuality 
+				? 'Excellent structure ready! Crafting your adventure details...'
+				: 'Trip structure complete! Adding detailed activities...';
+			
+			callbacks.onUpdate({
+				stage: 'skeleton_ready',
+				message,
+				progress: isOptimized ? 15 : 10, // Slightly faster progress for optimized routes
+				skeleton,
+				quality
+			});
+			break;
+
+		case 'progress_update':
+			callbacks.onUpdate({
+				stage: 'generating',
+				message: data.message || 'Building your perfect itinerary...',
+				progress: Math.max(15, Math.min(95, data.progress || 50)),
+				skeleton: currentSkeleton
+			});
+			break;
+
+		case 'complete':
+			const itinerary = data.itinerary;
+			callbacks.onUpdate({
+				stage: 'complete',
+				message: 'Your adventure is ready!',
+				progress: 100,
+				itinerary
+			});
+			callbacks.onComplete(itinerary);
+			break;
+
+		case 'error':
+			const errorMessage = data.message || 'Generation failed. Please try again.';
+			callbacks.onUpdate({
+				stage: 'error',
+				message: errorMessage,
+				progress: 0,
+				error: errorMessage,
+				canRetry: true,
+				skeleton: currentSkeleton
+			});
+			callbacks.onError(errorMessage, currentSkeleton);
+			break;
+
+		default:
+			console.log('Unknown stream event type:', data.type);
+	}
+}
+
+// === LEGACY SKELETON PREVIEW API ===
+
+/**
+ * Enhanced sanitize for skeleton request with new fields
+ */
+function sanitizeSkeletonRequest(payload: ItineraryRequest): ItineraryRequest {
 	const sanitized = sanitizeItineraryRequest(payload);
 	
-	// Add hybrid-specific field sanitization (now supported by backend)
+	// Add skeleton-specific field sanitization
 	if (payload.arrival_city) {
 		sanitized.arrival_city = sanitizeUserInput(payload.arrival_city, 100);
 	}
 	if (payload.departure_city) {
 		sanitized.departure_city = sanitizeUserInput(payload.departure_city, 100);
 	}
-	// Remove preferred_pattern - not yet supported
-	delete sanitized.preferred_pattern;
+	// Keep preferred_pattern for skeleton generation
+	// delete sanitized.preferred_pattern;
 	
 	return sanitized;
 }
 
 /**
+ * Generate skeleton preview - fast initial architecture (2-3s)
+ * Uses NEW /skeleton endpoint
+ */
+export async function generateSkeleton(
+	payload: ItineraryRequest,
+	signal?: AbortSignal
+): Promise<{ skeleton: SkeletonPreview; quality: QualityAssessment }> {
+	// Enhanced rate limiting with browser fingerprinting
+	const sessionId = generateSessionId();
+	if (!apiRateLimiter.isAllowed(sessionId)) {
+		throw new Error('🛡️ Rate limit exceeded. Please wait before trying again.');
+	}
+
+	// Comprehensive input sanitization
+	const sanitizedPayload = sanitizeSkeletonRequest(payload);
+	
+	// Security validation
+	if (!sanitizedPayload.destination?.trim()) {
+		throw new Error('🚨 Invalid destination provided');
+	}
+
+	console.log('🔒 Generating skeleton with sanitized payload');
+	
+	// Generate skeleton with NEW endpoint
+	const response = await withTimeout(
+		createJobWithRetry(`${API_BASE}/skeleton`, sanitizedPayload, signal),
+		15000,
+		'generate skeleton'
+	);
+
+	if (!response.ok) {
+		const text = await response.text().catch(() => '');
+		throw new Error(`Skeleton generation failed (${response.status}): ${text}`);
+	}
+
+	const result = await response.json();
+	return {
+		skeleton: result.skeleton,
+		quality: result.quality
+	};
+}
+
+/**
+ * Generate full itinerary from skeleton - slow detailed generation (30-60s)
+ * Uses NEW /itinerary_from_skeleton endpoint
+ */
+export async function generateItineraryFromSkeleton(
+	payload: ItineraryRequest,
+	skeleton: SkeletonPreview,
+	onStatus?: (state: JobState) => void,
+	signal?: AbortSignal
+): Promise<ItineraryResponse> {
+	// Enhanced rate limiting with browser fingerprinting
+	const sessionId = generateSessionId();
+	if (!apiRateLimiter.isAllowed(sessionId)) {
+		throw new Error('🛡️ Rate limit exceeded. Please wait before trying again.');
+	}
+
+	// Comprehensive input sanitization
+	const sanitizedPayload = sanitizeSkeletonRequest(payload);
+	
+	// Security validation
+	if (!sanitizedPayload.destination?.trim()) {
+		throw new Error('🚨 Invalid destination provided');
+	}
+
+	console.log('🔒 Generating full itinerary from skeleton');
+	onStatus?.('queued');
+	
+	// Combine request with skeleton data
+	const combinedPayload = {
+		...sanitizedPayload,
+		skeleton
+	};
+	
+	// Create job with NEW endpoint
+	const createResponse = await withTimeout(
+		createJobWithRetry(`${API_BASE}/itinerary_from_skeleton`, combinedPayload, signal),
+		15000,
+		'create itinerary from skeleton job'
+	);
+
+	if (!createResponse.ok) {
+		const text = await createResponse.text().catch(() => '');
+		throw new Error(`Itinerary generation failed (${createResponse.status}): ${text}`);
+	}
+
+	const createJson = (await createResponse.json()) as JobEnvelope;
+	const jobId = createJson.job_id || createJson.id;
+	if (!jobId) throw new Error('Itinerary job create succeeded but no job_id was returned');
+
+	return waitForJob(jobId, onStatus, signal);
+}
+
+/**
+ * Legacy hybrid API - kept for backwards compatibility
  * Create hybrid itinerary job - returns immediately with job_id
- * Uses NEW /generate_hybrid_itinerary endpoint
+ * Uses /generate_hybrid_itinerary endpoint
  */
 export async function createHybridItinerary(
 	payload: ItineraryRequest,
@@ -486,7 +799,7 @@ export async function createHybridItinerary(
 	}
 
 	// Comprehensive input sanitization
-	const sanitizedPayload = sanitizeHybridItineraryRequest(payload);
+	const sanitizedPayload = sanitizeSkeletonRequest(payload);
 	
 	// Security validation
 	if (!sanitizedPayload.destination?.trim()) {
@@ -495,7 +808,7 @@ export async function createHybridItinerary(
 
 	console.log('🔒 Creating hybrid itinerary job with sanitized payload');
 	
-	// Create job with NEW hybrid endpoint
+	// Create job with hybrid endpoint
 	const createResponse = await withTimeout(
 		createJobWithRetry(`${API_BASE}/generate_hybrid_itinerary`, sanitizedPayload, signal),
 		15000,

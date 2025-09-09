@@ -1,47 +1,72 @@
 <script lang="ts">
 	import Loading from '$lib/components/LoadingAnimation.svelte';
 	import ItineraryFormSimple from '$lib/components/ItineraryFormSimple.svelte';
-	import GenerationOrchestrator from '$lib/components/GenerationOrchestrator.svelte';
-	import { createHybridItinerary, postItinerary, type JobState } from '$lib/api';
+	import { generateItineraryStream, postItinerary, type JobState, type StreamingState } from '$lib/api';
 	import { itinerary } from '$lib/stores';
 	import { resolveArtwork } from '$lib/artwork';
 	import { goto } from '$app/navigation';
 	import { FeatureFlags } from '$lib/utils/feature-flags';
 	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 
-	// Generation state
-	let generationState: 'form' | 'generating' | 'complete' = 'form';
-	let currentJobId: string | null = null;
+	// Generation state - simplified for inline streaming
+	let generationState: 'form' | 'streaming' | 'complete' = 'form';
+	let currentStream: StreamingState | null = null;
 	let loading = false;
-	let backendState: JobState = 'queued'; // Fallback for non-hybrid flow
+	let backendState: JobState = 'queued'; // Fallback for legacy flow
 
 	// Artwork reacts to the destination being typed
 	let destForArt = '';
 	$: art = resolveArtwork(destForArt);
 
 	async function handleFormSubmit(e: CustomEvent<Partial<ItineraryRequest>>) {
-		const payload = e.detail;
+		const payload = e.detail as ItineraryRequest;
 
 		if (FeatureFlags.hybridUI) {
-			// New hybrid generation flow with instant navigation
+			// New inline streaming flow - no navigation needed
 			try {
-				const { job_id } = await createHybridItinerary(payload as ItineraryRequest);
-				console.log('🚀 Started hybrid generation with job:', job_id);
-				
-				// Instant navigation to dedicated generation page
-				goto(`/generating/${job_id}`);
+				generationState = 'streaming';
+				currentStream = null;
+
+				await generateItineraryStream(payload, {
+					onUpdate: (state) => {
+						currentStream = state;
+						console.log('🔄 Stream update:', state.stage, state.progress + '%');
+					},
+					onComplete: (result) => {
+						itinerary.set(result);
+						generationState = 'complete';
+						console.log('✅ Streaming complete - navigating to itinerary');
+						// Navigate to itinerary view after completion
+						setTimeout(() => goto('/itinerary'), 1000);
+					},
+					onError: (error, skeleton) => {
+						console.error('❌ Streaming failed:', error);
+						// Keep skeleton if available for retry
+						if (skeleton && currentStream) {
+							currentStream = { 
+								...currentStream, 
+								stage: 'error', 
+								error, 
+								canRetry: true 
+							};
+						} else {
+							generationState = 'form';
+							alert('Failed to generate itinerary. Please try again.');
+						}
+					}
+				});
+
 			} catch (err) {
-				console.error('❌ Failed to start hybrid generation:', err);
-				// Show error on current page, don't navigate
+				console.error('❌ Failed to start streaming generation:', err);
 				generationState = 'form';
 				alert('Failed to start generation. Please try again.');
 			}
 		} else {
-			// Fallback to original flow for compatibility
+			// Fallback to original polling flow for compatibility
 			loading = true;
 			backendState = 'queued';
 			try {
-				const result = await postItinerary(payload as ItineraryRequest, (s) => (backendState = s));
+				const result = await postItinerary(payload, (s) => (backendState = s));
 				itinerary.set(result);
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			} catch (err) {
@@ -64,31 +89,74 @@
 		}
 	}
 
-	// Handle hybrid generation completion
-	function handleGenerationComplete(event: CustomEvent<ItineraryResponse>) {
-		const result = event.detail;
-		itinerary.set(result);
-		generationState = 'complete';
-		console.log('✅ Generation complete, navigating to itinerary');
-		// Navigate to full itinerary view
-		goto('/itinerary');
-	}
-
-	// Handle early access (skeleton preview)
-	function handleEarlyAccess(event: CustomEvent) {
-		const { skeleton, quality, jobId } = event.detail;
-		console.log('🔍 Early access requested for skeleton:', { skeleton, quality, jobId });
-		// For now, could save skeleton and navigate to a preview page
-		// or continue showing the skeleton while generation completes
-	}
-
-	// Handle retry
-	function handleRetry(event: CustomEvent) {
-		const { jobId } = event.detail;
-		console.log('🔄 Retry requested for job:', jobId);
-		// Reset to form state for now
+	// Handle retry from streaming error state
+	function handleRetryStreaming() {
+		console.log('🔄 Retrying streaming generation');
 		generationState = 'form';
-		currentJobId = null;
+		currentStream = null;
+	}
+
+	// Debug function for testing streaming UI states
+	function testStreamingStates() {
+		if (!import.meta.env.DEV) return;
+		
+		console.log('🧪 Testing streaming states...');
+		generationState = 'streaming';
+		
+		// Test analyzing state
+		currentStream = {
+			stage: 'analyzing',
+			message: 'Analyzing your destination...',
+			progress: 0
+		};
+		
+		setTimeout(() => {
+			// Test skeleton ready state
+			currentStream = {
+				stage: 'skeleton_ready',
+				message: 'Great trip structure found! Adding detailed activities...',
+				progress: 15,
+				skeleton: {
+					architecture: {
+						pattern: 'single_base',
+						rationale: 'Perfect single-base approach for Paris with 3 days - ideal for exploring the city without constant moves'
+					},
+					timeline: [
+						{ day_index: 0, date: '2024-12-01', base_location: 'Paris', is_travel_day: false },
+						{ day_index: 1, date: '2024-12-02', base_location: 'Paris', is_travel_day: false },
+						{ day_index: 2, date: '2024-12-03', base_location: 'Paris', is_travel_day: false }
+					],
+					unique_bases: ['Paris']
+				},
+				quality: {
+					score: 95,
+					preview_mode: 'full',
+					strengths: ['Perfect single-base approach for Paris'],
+					issues: []
+				}
+			};
+		}, 2000);
+		
+		setTimeout(() => {
+			// Test generating state
+			currentStream = {
+				...currentStream,
+				stage: 'generating',
+				message: 'Building your perfect itinerary...',
+				progress: 60
+			};
+		}, 4000);
+		
+		// Test error state (uncomment to test)
+		// setTimeout(() => {
+		// 	currentStream = {
+		// 		...currentStream,
+		// 		stage: 'error',
+		// 		message: 'Something went wrong',
+		// 		error: 'Connection failed. Please try again.',
+		// 		canRetry: true
+		// 	};
+		// }, 6000);
 	}
 </script>
 
@@ -108,7 +176,7 @@
 	<main class="main-grid">
 		<!-- Content Area: Soft Focus Form -->
 		<section class="content-area">
-			<!-- Form or Generation Section -->
+			<!-- Form or Streaming Section -->
 			{#if generationState === 'form'}
 				<div class="form-container">
 					<ItineraryFormSimple 
@@ -116,16 +184,110 @@
 						on:submit={handleFormSubmit} 
 						on:destinationChange={onDestChange}
 					/>
+					
+					<!-- Debug button for development -->
+					{#if import.meta.env.DEV}
+						<div style="margin-top: 1rem; text-align: center;">
+							<button 
+								type="button" 
+								on:click={testStreamingStates}
+								style="padding: 0.5rem 1rem; background: #ddd; border: none; border-radius: 4px; cursor: pointer;"
+							>
+								🧪 Test Streaming UI
+							</button>
+						</div>
+					{/if}
 				</div>
-			{:else if generationState === 'generating' && currentJobId}
-				<section class="generation-container">
-					<GenerationOrchestrator 
-						jobId={currentJobId}
-						showDebugInfo={false}
-						on:complete={handleGenerationComplete}
-						on:earlyAccess={handleEarlyAccess}
-						on:retry={handleRetry}
-					/>
+			{:else if generationState === 'streaming' && currentStream}
+				<section class="streaming-container">
+					<!-- Inline Streaming Component -->
+					<div class="streaming-progress">
+						<!-- Progress Header -->
+						<div class="progress-header">
+							<div class="progress-info">
+								<h2 class="progress-title">
+									{#if currentStream.stage === 'analyzing'}
+										🎯 {currentStream.message}
+									{:else if currentStream.stage === 'skeleton_ready'}
+										✨ {currentStream.message}
+									{:else if currentStream.stage === 'generating'}
+										🎨 {currentStream.message}
+									{:else if currentStream.stage === 'complete'}
+										🎉 {currentStream.message}
+									{:else if currentStream.stage === 'error'}
+										😅 Something went wrong
+									{/if}
+								</h2>
+							</div>
+
+							<!-- Progress Bar -->
+							{#if currentStream.stage !== 'complete' && currentStream.stage !== 'error'}
+								<div class="progress-bar">
+									<div 
+										class="progress-fill" 
+										style="--progress: {currentStream.progress}%"
+									></div>
+								</div>
+								<div class="progress-meta">
+									<span class="progress-percentage">{currentStream.progress}%</span>
+								</div>
+							{/if}
+						</div>
+
+						<!-- Skeleton Preview -->
+						{#if currentStream.skeleton && (currentStream.stage === 'skeleton_ready' || currentStream.stage === 'generating')}
+							<div class="skeleton-preview">
+								<div class="skeleton-header">
+									<h3>🗺️ Your Trip Structure</h3>
+									{#if currentStream.quality}
+										<span class="quality-score">Quality: {currentStream.quality.score}/100</span>
+									{/if}
+								</div>
+								
+								<div class="trip-architecture">
+									<p><strong>Pattern:</strong> {currentStream.skeleton.architecture.pattern}</p>
+									<p><strong>Locations:</strong> {currentStream.skeleton.unique_bases.join(', ')}</p>
+								</div>
+								
+								<div class="timeline">
+									{#each currentStream.skeleton.timeline as day}
+										<div class="timeline-day">
+											<span class="day-number">Day {day.day_index + 1}</span>
+											<span class="location">{day.base_location}</span>
+											{#if day.is_travel_day}
+												<span class="travel-badge">Travel day</span>
+											{/if}
+										</div>
+									{/each}
+								</div>
+								
+								<!-- Architecture reasoning -->
+								{#if currentStream.skeleton.architecture.rationale}
+									<details class="reasoning">
+										<summary>💡 Why this structure?</summary>
+										<p>{currentStream.skeleton.architecture.rationale}</p>
+									</details>
+								{/if}
+							</div>
+						{/if}
+
+						<!-- Error State -->
+						{#if currentStream.stage === 'error'}
+							<div class="error-state">
+								<p class="error-message">{currentStream.error}</p>
+								<div class="error-actions">
+									<button class="btn btn-primary" on:click={handleRetryStreaming}>
+										✨ Try Again
+									</button>
+									{#if currentStream.skeleton}
+										<button class="btn btn-secondary" on:click={() => goto('/itinerary')}>
+											📖 Use Preview
+										</button>
+									{/if}
+								</div>
+							</div>
+						{/if}
+					</div>
 				</section>
 			{/if}
 		</section>
@@ -502,12 +664,244 @@
 
 	}
 
+	/* === STREAMING COMPONENT STYLES === */
+	
+	.streaming-container {
+		background: transparent;
+		padding: 0;
+	}
+
+	.streaming-progress {
+		max-width: 700px;
+		margin: 0 auto;
+	}
+
+	/* Progress Header */
+	.progress-header {
+		margin-bottom: var(--space-8);
+		text-align: center;
+	}
+
+	.progress-title {
+		font-family: var(--font-handwriting);
+		font-size: var(--text-2xl);
+		font-weight: 600;
+		color: var(--accent);
+		margin: 0 0 var(--space-4) 0;
+		transform: rotate(-0.5deg);
+	}
+
+	/* Progress Bar */
+	.progress-bar {
+		width: 100%;
+		height: 8px;
+		background: var(--surface);
+		border-radius: var(--r-full);
+		overflow: hidden;
+		margin-bottom: var(--space-2);
+	}
+
+	.progress-fill {
+		height: 100%;
+		width: var(--progress);
+		background: linear-gradient(90deg, var(--accent) 0%, rgba(194, 65, 12, 0.8) 100%);
+		border-radius: var(--r-full);
+		transition: width var(--duration-normal) var(--ease-out);
+		position: relative;
+	}
+
+	.progress-fill::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: 20px;
+		height: 100%;
+		background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.3) 100%);
+		animation: shimmer 2s ease-in-out infinite;
+	}
+
+	@keyframes shimmer {
+		0%, 100% { opacity: 0; }
+		50% { opacity: 1; }
+	}
+
+	.progress-meta {
+		display: flex;
+		justify-content: center;
+		font-size: var(--text-sm);
+		margin-bottom: var(--space-6);
+	}
+
+	.progress-percentage {
+		font-family: var(--font-mono);
+		font-weight: 600;
+		color: var(--accent);
+	}
+
+	/* Skeleton Preview */
+	.skeleton-preview {
+		background: rgba(255, 255, 255, 0.95);
+		border: 1px solid rgba(28, 25, 23, 0.06);
+		border-radius: var(--space-6);
+		padding: var(--space-8);
+		box-shadow: 
+			0 1px 3px rgba(28, 25, 23, 0.04),
+			0 8px 24px rgba(28, 25, 23, 0.06);
+		margin-bottom: var(--space-6);
+		backdrop-filter: blur(20px);
+	}
+
+	.skeleton-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		margin-bottom: var(--space-6);
+	}
+
+	.skeleton-header h3 {
+		font-family: var(--font-heading);
+		font-size: var(--text-xl);
+		color: var(--ink);
+		margin: 0;
+	}
+
+	.quality-score {
+		font-family: var(--font-mono);
+		font-size: var(--text-sm);
+		color: var(--accent);
+		background: var(--accent-wash);
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--r-md);
+	}
+
+	.trip-architecture {
+		margin-bottom: var(--space-6);
+	}
+
+	.trip-architecture p {
+		font-family: var(--font-body);
+		margin: 0 0 var(--space-2) 0;
+		color: var(--ink);
+	}
+
+	/* Timeline */
+	.timeline {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		margin-bottom: var(--space-6);
+	}
+
+	.timeline-day {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-3);
+		background: rgba(250, 250, 249, 0.8);
+		border-radius: var(--r-md);
+		border-left: 3px solid var(--accent-wash);
+	}
+
+	.day-number {
+		font-family: var(--font-mono);
+		font-weight: 600;
+		color: var(--accent);
+		flex-shrink: 0;
+	}
+
+	.location {
+		font-family: var(--font-body);
+		color: var(--ink);
+		flex: 1;
+	}
+
+	.travel-badge {
+		font-size: var(--text-xs);
+		color: var(--muted);
+		background: rgba(194, 65, 12, 0.1);
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--r-md);
+	}
+
+	/* Reasoning */
+	.reasoning {
+		margin-top: var(--space-4);
+	}
+
+	.reasoning summary {
+		font-family: var(--font-body);
+		font-weight: 500;
+		color: var(--accent);
+		cursor: pointer;
+		margin-bottom: var(--space-2);
+	}
+
+	.reasoning p {
+		font-family: var(--font-body);
+		color: var(--muted);
+		font-style: italic;
+		margin: var(--space-2) 0 0 var(--space-4);
+		line-height: var(--leading-relaxed);
+	}
+
+	/* Error State */
+	.error-state {
+		text-align: center;
+		padding: var(--space-6);
+		background: rgba(239, 68, 68, 0.05);
+		border: 1px solid rgba(239, 68, 68, 0.2);
+		border-radius: var(--space-6);
+	}
+
+	.error-message {
+		font-family: var(--font-body);
+		color: var(--ink);
+		margin: 0 0 var(--space-4) 0;
+	}
+
+	.error-actions {
+		display: flex;
+		justify-content: center;
+		gap: var(--space-3);
+	}
+
+	/* Mobile Responsive */
+	@media (max-width: 640px) {
+		.streaming-progress {
+			padding: var(--space-4);
+		}
+		
+		.skeleton-header {
+			flex-direction: column;
+			gap: var(--space-2);
+			align-items: flex-start;
+		}
+		
+		.timeline-day {
+			flex-direction: column;
+			align-items: flex-start;
+		}
+		
+		.error-actions {
+			flex-direction: column;
+		}
+	}
+
 	/* Reduced Motion */
 	@media (prefers-reduced-motion: reduce) {
 		.artwork-image {
 			transition: none;
 		}
 
+		.progress-fill {
+			transition: none;
+		}
+
+		.progress-fill::after {
+			animation: none;
+			opacity: 0;
+		}
 
 		.grid-container:hover .artwork-image {
 			transform: translateX(var(--art-nudge, 0));

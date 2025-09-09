@@ -295,7 +295,7 @@
 					<div class="advanced-card">
 						<h4>Preferred Transport</h4>
 						<div class="transport-chips">
-							{#each [['walk', 'Walk 🚶'], ['public_transit', 'Public Transit 🚌'], ['train', 'Train 🚄'], ['car', 'Car 🚗'], ['bike', 'Bike 🚴'], ['taxi', 'Taxi 🚕'], ['ride_share', 'Ride Share 🚗']] as [key, label]}
+							{#each [['walk', 'Walk 🚶'], ['public_transit', 'Public Transit 🚌'], ['train', 'Train 🚄'], ['car', 'Car 🚗'], ['bike', 'Bike 🚴'], ['rideshare', 'Rideshare 🚗']] as [key, label]}
 								<button
 									type="button"
 									class="transport-chip"
