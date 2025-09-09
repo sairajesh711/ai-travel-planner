@@ -12,6 +12,8 @@ export interface StreamingState {
 	itinerary?: ItineraryResponse;
 	error?: string;
 	canRetry?: boolean;
+	jobId?: string; // Backend job correlation
+	generationPath?: 'deterministic' | 'ai_strategic'; // Early UI layout hint
 	// Path C: Minimal trip at a glance
 	tripGlance?: {
 		days: number;
@@ -419,6 +421,11 @@ export class UsageTracker {
 	}
 }
 
+/**
+ * ❌ DEPRECATED - Legacy job-based itinerary generation
+ * @deprecated Use generateItineraryStream() instead
+ * Will be removed in future version
+ */
 export async function postItinerary(
 	payload: ItineraryRequest,
 	onStatus?: (state: JobState) => void,
@@ -547,6 +554,8 @@ interface ConnectionState {
 	startTime: number;
 	lastHeartbeat: number;
 	eventSource?: EventSource;
+	jobId?: string; // Track backend job_id for correlation
+	generationPath?: 'deterministic' | 'ai_strategic';
 }
 
 let activeConnections = new Map<string, ConnectionState>();
@@ -571,6 +580,73 @@ async function cleanupConnection(connectionId: string): Promise<void> {
 		});
 	} catch (e) {
 		console.debug('Connection cleanup completed:', connectionId);
+	}
+}
+
+/**
+ * Fallback to two-call pattern when streaming fails
+ */
+async function fallbackToTwoCallPattern(
+	payload: ItineraryRequest,
+	callbacks: StreamingCallbacks,
+	signal?: AbortSignal
+): Promise<void> {
+	try {
+		callbacks.onUpdate({
+			stage: 'analyzing',
+			message: 'Switching to backup method - drafting the high-level plan first...',
+			progress: 5
+		});
+
+		// Step 1: Generate skeleton
+		const { skeleton, quality } = await generateSkeleton(payload, signal);
+		
+		callbacks.onUpdate({
+			stage: 'skeleton_ready',
+			message: 'Plan structure ready! Now generating your detailed itinerary...',
+			progress: 20,
+			skeleton,
+			quality
+		});
+
+		// Step 2: Generate full itinerary
+		const itinerary = await generateItineraryFromSkeleton(
+			payload, 
+			skeleton,
+			(state) => {
+				const progressMap: Record<string, number> = {
+					'queued': 25,
+					'running': 60,
+					'done': 100,
+					'error': 0
+				};
+				
+				callbacks.onUpdate({
+					stage: state === 'running' ? 'generating' : 
+					       state === 'done' ? 'complete' : 
+					       state === 'error' ? 'error' : 'analyzing',
+					message: state === 'running' ? 'Creating your detailed daily plans...' :
+					        state === 'done' ? 'Your adventure is ready!' :
+					        state === 'error' ? 'Generation failed' : 'Processing...',
+					progress: progressMap[state] || 30,
+					skeleton
+				});
+			},
+			signal
+		);
+
+		callbacks.onUpdate({
+			stage: 'complete',
+			message: 'Your adventure is ready!',
+			progress: 100,
+			itinerary
+		});
+		
+		callbacks.onComplete(itinerary);
+		
+	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : 'Fallback generation failed';
+		callbacks.onError(errorMessage);
 	}
 }
 
@@ -633,11 +709,16 @@ export async function generateItineraryStream(
 	const connectionId = crypto.randomUUID();
 	let skeleton: SkeletonPreview | undefined;
 	let isGenerating = false;
+	let currentPath: 'deterministic' | 'ai_strategic' | undefined;
 	
 	// Prevent multiple concurrent streams
 	if (Array.from(activeConnections.values()).some(conn => conn.isActive)) {
 		throw new Error('⚠️ Generation already in progress. Please wait for completion.');
 	}
+
+	// Handshake timeout for auto-fallback to two-call pattern
+	const HANDSHAKE_TIMEOUT = 10000; // 10 seconds
+	const HEARTBEAT_GRACE_MS = 60000; // 60 seconds
 
 	try {
 		isGenerating = true;
@@ -684,6 +765,19 @@ export async function generateItineraryStream(
 		const GENERATION_TIMEOUT = 8 * 60 * 1000;
 		const HEARTBEAT_TIMEOUT = 45 * 1000;
 		
+		// Handshake timeout - if no event within 10s, fallback to two-call
+		let hasReceivedFirstEvent = false;
+		const handshakeTimeout = setTimeout(() => {
+			if (!hasReceivedFirstEvent) {
+				console.warn('🔄 No SSE event received within 10s, falling back to two-call pattern');
+				eventSource.close();
+				cleanupConnection(connectionId);
+				// Trigger automatic fallback to skeleton → full generation
+				fallbackToTwoCallPattern(sanitizedPayload, callbacks, signal);
+				return;
+			}
+		}, HANDSHAKE_TIMEOUT);
+		
 		const generationTimeout = setTimeout(() => {
 			eventSource.close();
 			callbacks.onError('Generation timed out after 8 minutes', skeleton);
@@ -709,10 +803,37 @@ export async function generateItineraryStream(
 			try {
 				const data = JSON.parse(event.data);
 				
+				// Clear handshake timeout on first event
+				if (!hasReceivedFirstEvent) {
+					hasReceivedFirstEvent = true;
+					clearTimeout(handshakeTimeout);
+				}
+				
 				// Update heartbeat timestamp
 				const connection = activeConnections.get(connectionId);
 				if (connection) {
 					connection.lastHeartbeat = Date.now();
+				}
+				
+				// Track job_id for correlation and debugging
+				if (data.job_id) {
+					const connection = activeConnections.get(connectionId);
+					if (connection) {
+						connection.jobId = data.job_id;
+					}
+					console.log(`📊 Event correlation: job_id=${data.job_id}, connectionId=${connectionId}`);
+				}
+
+				// Handle route event for path detection (legacy data.path support)
+				if (data.path) {
+					currentPath = data.path;
+					const connection = activeConnections.get(connectionId);
+					if (connection) {
+						connection.generationPath = data.path;
+					}
+					console.log(`🛤️ Detected generation path: ${currentPath}`);
+					
+					// Don't return - route events now trigger UI updates with routing stage
 				}
 				
 				// Determine event type from data content
@@ -734,6 +855,7 @@ export async function generateItineraryStream(
 				
 				// Clean up on completion or error
 				if (data.stage === 'complete' || data.stage === 'error') {
+					clearTimeout(handshakeTimeout);
 					clearTimeout(generationTimeout);
 					clearInterval(heartbeatMonitor);
 					eventSource.close();
@@ -747,6 +869,7 @@ export async function generateItineraryStream(
 		
 		eventSource.onerror = (error) => {
 			console.error('EventSource error:', error);
+			clearTimeout(handshakeTimeout);
 			clearTimeout(generationTimeout);
 			clearInterval(heartbeatMonitor);
 			
@@ -760,6 +883,11 @@ export async function generateItineraryStream(
 					skeleton,
 					canRetry: true
 				});
+			} else if (!hasReceivedFirstEvent) {
+				// No event received yet - auto-fallback to two-call pattern
+				console.log('🔄 Connection failed during handshake, falling back to two-call pattern');
+				fallbackToTwoCallPattern(sanitizedPayload, callbacks, signal);
+				return;
 			} else {
 				callbacks.onError('Stream connection failed', skeleton);
 			}
@@ -815,6 +943,18 @@ async function handleStreamEvent(
 	const eventType = data.type || data.stage || 'unknown';
 	
 	switch (eventType) {
+		case 'routing':
+			// NEW: Early routing event for UI layout
+			console.log(`🛤️ Routing decision: ${data.path} - ${data.reasoning}`);
+			callbacks.onUpdate({
+				stage: 'analyzing', 
+				message: data.message || `Using ${data.path} generation path`,
+				progress: 5,
+				// Store path info for UI layout decisions
+				...(data.path && { generationPath: data.path })
+			});
+			break;
+
 		case 'progress':
 		case 'planning':
 		case 'analyzing':
@@ -1068,9 +1208,9 @@ export async function generateItineraryFromSkeleton(
 }
 
 /**
- * Legacy hybrid API - kept for backwards compatibility
- * Create hybrid itinerary job - returns immediately with job_id
- * Uses /generate_hybrid_itinerary endpoint
+ * ❌ DEPRECATED - Legacy hybrid API 
+ * @deprecated Use generateItineraryStream() or fallbackToTwoCallPattern() instead
+ * Will be removed in future version
  */
 export async function createHybridItinerary(
 	payload: ItineraryRequest,
@@ -1112,8 +1252,9 @@ export async function createHybridItinerary(
 }
 
 /**
- * Poll hybrid job status - gets skeleton preview and final result
- * Uses GET /jobs/{job_id} with enhanced response structure
+ * ❌ DEPRECATED - Poll hybrid job status
+ * @deprecated Use generateItineraryStream() instead
+ * Will be removed in future version
  */
 export async function pollHybridJob(
 	jobId: string,

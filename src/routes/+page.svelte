@@ -211,6 +211,17 @@
 				</div>
 			{:else if generationState === 'streaming' && currentStream}
 				<section class="streaming-container">
+					<!-- Accessibility: Live region for screen readers -->
+					<div aria-live="polite" aria-label="Generation progress" class="sr-only">
+						{currentStream.message}
+						{#if currentStream.progress}
+							Progress: {Math.round(currentStream.progress)}%
+						{/if}
+						{#if currentStream.jobId}
+							Job ID: {currentStream.jobId}
+						{/if}
+					</div>
+					
 					<!-- Path-Based UX Implementation -->
 					<div class="streaming-progress">
 						<!-- Progress Header -->
@@ -319,13 +330,23 @@
 						{#if currentStream.stage === 'error'}
 							<div class="error-state">
 								<p class="error-message">{currentStream.error}</p>
+								{#if currentStream.skeleton}
+									<div class="error-recovery-options">
+										<h4>Recovery Options:</h4>
+										<ul>
+											<li>✨ Retry full generation (recommended)</li>
+											<li>📄 Use the skeleton preview to start planning</li>
+											<li>🔧 Try again with different settings</li>
+										</ul>
+									</div>
+								{/if}
 								<div class="error-actions">
 									<button class="btn btn-primary" on:click={handleRetryStreaming}>
-										🔄 Try quick regenerate details
+										{currentStream.skeleton ? '🔄 Retry Full Generation' : '🔄 Try Again'}
 									</button>
 									{#if currentStream.skeleton}
 										<button class="btn btn-secondary" on:click={() => goto('/itinerary')}>
-											📄 Download skeleton
+											📄 Use Skeleton Preview
 										</button>
 									{/if}
 								</div>
@@ -708,6 +729,19 @@
 
 	}
 
+	/* === ACCESSIBILITY === */
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
 	/* === PATH-BASED STREAMING COMPONENT STYLES === */
 	
 	.streaming-container {
@@ -1025,6 +1059,34 @@
 		font-family: var(--font-body);
 		color: var(--ink);
 		margin: 0 0 var(--space-4) 0;
+	}
+
+	.error-recovery-options {
+		background: rgba(194, 65, 12, 0.05);
+		border: 1px solid rgba(194, 65, 12, 0.1);
+		border-radius: var(--r-lg);
+		padding: var(--space-4);
+		margin-bottom: var(--space-4);
+	}
+
+	.error-recovery-options h4 {
+		font-family: var(--font-heading);
+		color: var(--accent);
+		margin: 0 0 var(--space-2) 0;
+		font-size: var(--text-sm);
+	}
+
+	.error-recovery-options ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.error-recovery-options li {
+		font-family: var(--font-body);
+		color: var(--muted);
+		margin-bottom: var(--space-1);
+		font-size: var(--text-sm);
 	}
 
 	.error-actions {
