@@ -41,17 +41,28 @@
 					},
 					onError: (error, skeleton) => {
 						console.error('❌ Streaming failed:', error);
-						// Keep skeleton if available for retry
+						// Enhanced error handling with graceful degradation
 						if (skeleton && currentStream) {
 							currentStream = { 
 								...currentStream, 
 								stage: 'error', 
-								error, 
-								canRetry: true 
+								error,
+								canRetry: true,
+								// Better error messaging for timeout scenarios
+								message: error.includes('Connection') ? 
+									'Connection lost, but your trip structure is ready!' :
+									'Something went wrong, but we saved your progress'
 							};
 						} else {
 							generationState = 'form';
-							alert('Failed to generate itinerary. Please try again.');
+							currentStream = null;
+							// More user-friendly error alert
+							const friendlyError = error.includes('rate limit') ? 
+								'Please wait a moment before trying again.' :
+								error.includes('timeout') || error.includes('Connection') ?
+								'The connection timed out, but you can try again.' :
+								'Something went wrong. Please try again.';
+							alert(friendlyError);
 						}
 					}
 				});
@@ -200,7 +211,7 @@
 				</div>
 			{:else if generationState === 'streaming' && currentStream}
 				<section class="streaming-container">
-					<!-- Inline Streaming Component -->
+					<!-- Path-Based UX Implementation -->
 					<div class="streaming-progress">
 						<!-- Progress Header -->
 						<div class="progress-header">
@@ -208,8 +219,10 @@
 								<h2 class="progress-title">
 									{#if currentStream.stage === 'analyzing'}
 										🎯 {currentStream.message}
-									{:else if currentStream.stage === 'skeleton_ready'}
+									{:else if currentStream.stage === 'anticipation'}
 										✨ {currentStream.message}
+									{:else if currentStream.stage === 'skeleton_ready'}
+										🗺️ {currentStream.message}
 									{:else if currentStream.stage === 'generating'}
 										🎨 {currentStream.message}
 									{:else if currentStream.stage === 'complete'}
@@ -234,54 +247,85 @@
 							{/if}
 						</div>
 
-						<!-- Skeleton Preview -->
-						{#if currentStream.skeleton && (currentStream.stage === 'skeleton_ready' || currentStream.stage === 'generating')}
+						<!-- Path C: Anticipation Panel (Branded Progress) -->
+						{#if currentStream.stage === 'anticipation' && currentStream.tripGlance}
+							<div class="anticipation-panel">
+								<div class="trip-at-glance">
+									<div class="glance-item">
+										<span class="glance-label">Duration</span>
+										<span class="glance-value">{currentStream.tripGlance.days} days</span>
+									</div>
+									<div class="glance-item">
+										<span class="glance-label">Style</span>
+										<span class="glance-value">{currentStream.tripGlance.pattern}</span>
+									</div>
+									<div class="glance-item">
+										<span class="glance-label">Focus</span>
+										<span class="glance-value">{currentStream.tripGlance.location}</span>
+									</div>
+								</div>
+								<p class="anticipation-copy">Building your perfect city adventure with local insights...</p>
+							</div>
+						{/if}
+
+						<!-- Path B: Full Skeleton Preview -->
+						{#if currentStream.stage === 'skeleton_ready' && currentStream.skeletonEnhanced}
 							<div class="skeleton-preview">
 								<div class="skeleton-header">
 									<h3>🗺️ Your Trip Structure</h3>
-									{#if currentStream.quality}
-										<span class="quality-score">Quality: {currentStream.quality.score}/100</span>
-									{/if}
+									<div class="pattern-badge">
+										{currentStream.skeletonEnhanced.patternBadge}
+									</div>
 								</div>
 								
-								<div class="trip-architecture">
-									<p><strong>Pattern:</strong> {currentStream.skeleton.architecture.pattern}</p>
-									<p><strong>Locations:</strong> {currentStream.skeleton.unique_bases.join(', ')}</p>
+								<!-- Bases with nights -->
+								<div class="bases-chips">
+									{#each currentStream.skeletonEnhanced.basesChips as base}
+										<div class="base-chip">
+											<span class="base-name">{base.name}</span>
+											<span class="base-nights">{base.nights}n</span>
+										</div>
+									{/each}
 								</div>
 								
-								<div class="timeline">
+								<!-- Timeline with relocation markers -->
+								<div class="enhanced-timeline">
 									{#each currentStream.skeleton.timeline as day}
-										<div class="timeline-day">
+										<div class="timeline-day" class:travel-day={day.is_travel_day}>
 											<span class="day-number">Day {day.day_index + 1}</span>
 											<span class="location">{day.base_location}</span>
 											{#if day.is_travel_day}
-												<span class="travel-badge">Travel day</span>
+												<span class="relocation-marker">→ Moving day</span>
 											{/if}
 										</div>
 									{/each}
 								</div>
 								
-								<!-- Architecture reasoning -->
-								{#if currentStream.skeleton.architecture.rationale}
+								<!-- Why this structure? -->
+								{#if currentStream.skeletonEnhanced.reasoning}
 									<details class="reasoning">
 										<summary>💡 Why this structure?</summary>
-										<p>{currentStream.skeleton.architecture.rationale}</p>
+										<p>{currentStream.skeletonEnhanced.reasoning}</p>
 									</details>
 								{/if}
+								
+								<div class="status-chip">
+									Drafting your daily adventures...
+								</div>
 							</div>
 						{/if}
 
-						<!-- Error State -->
+						<!-- Error State with Enhanced Recovery -->
 						{#if currentStream.stage === 'error'}
 							<div class="error-state">
 								<p class="error-message">{currentStream.error}</p>
 								<div class="error-actions">
 									<button class="btn btn-primary" on:click={handleRetryStreaming}>
-										✨ Try Again
+										🔄 Try quick regenerate details
 									</button>
 									{#if currentStream.skeleton}
 										<button class="btn btn-secondary" on:click={() => goto('/itinerary')}>
-											📖 Use Preview
+											📄 Download skeleton
 										</button>
 									{/if}
 								</div>
@@ -664,7 +708,7 @@
 
 	}
 
-	/* === STREAMING COMPONENT STYLES === */
+	/* === PATH-BASED STREAMING COMPONENT STYLES === */
 	
 	.streaming-container {
 		background: transparent;
@@ -845,6 +889,129 @@
 		line-height: var(--leading-relaxed);
 	}
 
+	/* Path C: Anticipation Panel */
+	.anticipation-panel {
+		background: rgba(255, 255, 255, 0.95);
+		border: 1px solid rgba(28, 25, 23, 0.06);
+		border-radius: var(--space-6);
+		padding: var(--space-8);
+		margin-bottom: var(--space-6);
+		backdrop-filter: blur(20px);
+	}
+
+	.trip-at-glance {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: var(--space-4);
+		margin-bottom: var(--space-6);
+	}
+
+	.glance-item {
+		text-align: center;
+		padding: var(--space-3);
+		background: rgba(194, 65, 12, 0.05);
+		border-radius: var(--r-lg);
+	}
+
+	.glance-label {
+		display: block;
+		font-family: var(--font-body);
+		font-size: var(--text-xs);
+		color: var(--muted);
+		text-transform: uppercase;
+		letter-spacing: 0.1em;
+		margin-bottom: var(--space-1);
+	}
+
+	.glance-value {
+		display: block;
+		font-family: var(--font-heading);
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--accent);
+	}
+
+	.anticipation-copy {
+		font-family: var(--font-handwriting);
+		font-size: var(--text-base);
+		color: var(--muted);
+		text-align: center;
+		margin: 0;
+		font-style: italic;
+		transform: rotate(-0.3deg);
+	}
+
+	/* Path B: Enhanced Skeleton Preview */
+	.pattern-badge {
+		background: var(--accent);
+		color: white;
+		padding: var(--space-1) var(--space-3);
+		border-radius: var(--r-full);
+		font-size: var(--text-sm);
+		font-weight: 600;
+	}
+
+	.bases-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin: var(--space-6) 0;
+	}
+
+	.base-chip {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		background: rgba(194, 65, 12, 0.1);
+		border: 1px solid rgba(194, 65, 12, 0.2);
+		border-radius: var(--r-lg);
+		padding: var(--space-2) var(--space-3);
+	}
+
+	.base-name {
+		font-family: var(--font-body);
+		color: var(--ink);
+		font-weight: 500;
+	}
+
+	.base-nights {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		color: var(--accent);
+		background: rgba(194, 65, 12, 0.2);
+		padding: 2px var(--space-1);
+		border-radius: var(--r-sm);
+	}
+
+	.enhanced-timeline {
+		margin: var(--space-6) 0;
+	}
+
+	.timeline-day.travel-day {
+		background: rgba(194, 65, 12, 0.05);
+		border-left-color: var(--accent);
+	}
+
+	.relocation-marker {
+		font-size: var(--text-xs);
+		color: var(--accent);
+		font-weight: 600;
+		background: rgba(194, 65, 12, 0.1);
+		padding: var(--space-1) var(--space-2);
+		border-radius: var(--r-sm);
+	}
+
+	.status-chip {
+		text-align: center;
+		background: rgba(194, 65, 12, 0.1);
+		color: var(--accent);
+		padding: var(--space-2) var(--space-4);
+		border-radius: var(--r-full);
+		font-size: var(--text-sm);
+		font-weight: 500;
+		margin-top: var(--space-4);
+	}
+
 	/* Error State */
 	.error-state {
 		text-align: center;
@@ -885,6 +1052,33 @@
 		
 		.error-actions {
 			flex-direction: column;
+		}
+
+		/* Path C: Mobile adjustments */
+		.trip-at-glance {
+			grid-template-columns: 1fr;
+			gap: var(--space-3);
+		}
+
+		.glance-item {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			text-align: left;
+			padding: var(--space-3);
+		}
+
+		.glance-label {
+			margin-bottom: 0;
+		}
+
+		/* Path B: Mobile adjustments */
+		.bases-chips {
+			justify-content: center;
+		}
+
+		.skeleton-header {
+			text-align: center;
 		}
 	}
 

@@ -4,7 +4,7 @@ import type { ItineraryRequest, ItineraryResponse, HybridJobResponse, HybridJobS
 // === STREAMING API TYPES ===
 
 export interface StreamingState {
-	stage: 'analyzing' | 'skeleton_ready' | 'generating' | 'complete' | 'error';
+	stage: 'analyzing' | 'anticipation' | 'skeleton_ready' | 'generating' | 'complete' | 'error';
 	message: string;
 	progress: number;
 	skeleton?: SkeletonPreview;
@@ -12,6 +12,19 @@ export interface StreamingState {
 	itinerary?: ItineraryResponse;
 	error?: string;
 	canRetry?: boolean;
+	// Path C: Minimal trip at a glance
+	tripGlance?: {
+		days: number;
+		location: string;
+		pattern: string;
+	};
+	// Path B: Enhanced skeleton preview data
+	skeletonEnhanced?: {
+		patternBadge: string;
+		basesChips: Array<{name: string; nights: number}>;
+		hasRelocations: boolean;
+		reasoning?: string;
+	};
 }
 
 export interface StreamingCallbacks {
@@ -350,6 +363,62 @@ function generateSessionId(): string {
 	return btoa(fingerprint).substring(0, 16);
 }
 
+/**
+ * Usage tracking for 6-per-hour warning system
+ */
+export class UsageTracker {
+	private static readonly STORAGE_KEY = 'atlas-usage-tracking';
+	private static readonly MAX_HOURLY_USAGE = 6;
+	
+	static recordUsage(): void {
+		if (typeof window === 'undefined') return;
+		
+		const now = Date.now();
+		const usage = this.getUsageData();
+		
+		// Add current usage
+		usage.push(now);
+		
+		// Clean old entries (older than 1 hour)
+		const oneHourAgo = now - (60 * 60 * 1000);
+		const recentUsage = usage.filter(timestamp => timestamp > oneHourAgo);
+		
+		localStorage.setItem(this.STORAGE_KEY, JSON.stringify(recentUsage));
+	}
+	
+	static checkUsageWarning(): { shouldWarn: boolean; count: number; timeUntilReset: number } {
+		if (typeof window === 'undefined') {
+			return { shouldWarn: false, count: 0, timeUntilReset: 0 };
+		}
+		
+		const now = Date.now();
+		const usage = this.getUsageData();
+		
+		// Clean old entries
+		const oneHourAgo = now - (60 * 60 * 1000);
+		const recentUsage = usage.filter(timestamp => timestamp > oneHourAgo);
+		
+		// Calculate time until oldest entry expires
+		const oldestEntry = Math.min(...recentUsage);
+		const timeUntilReset = oldestEntry ? Math.max(0, (oldestEntry + (60 * 60 * 1000)) - now) : 0;
+		
+		return {
+			shouldWarn: recentUsage.length >= this.MAX_HOURLY_USAGE,
+			count: recentUsage.length,
+			timeUntilReset
+		};
+	}
+	
+	private static getUsageData(): number[] {
+		try {
+			const stored = localStorage.getItem(this.STORAGE_KEY);
+			return stored ? JSON.parse(stored) : [];
+		} catch {
+			return [];
+		}
+	}
+}
+
 export async function postItinerary(
 	payload: ItineraryRequest,
 	onStatus?: (state: JobState) => void,
@@ -471,8 +540,42 @@ async function waitForJob(
 
 // === STREAMING GENERATION API ===
 
+// Connection management for cleanup
+interface ConnectionState {
+	id: string;
+	isActive: boolean;
+	startTime: number;
+	lastHeartbeat: number;
+	eventSource?: EventSource;
+}
+
+let activeConnections = new Map<string, ConnectionState>();
+
 /**
- * Generate itinerary with Server-Sent Events streaming
+ * Cleanup connection and notify backend
+ */
+async function cleanupConnection(connectionId: string): Promise<void> {
+	try {
+		const connection = activeConnections.get(connectionId);
+		if (connection?.eventSource) {
+			connection.eventSource.close();
+		}
+		activeConnections.delete(connectionId);
+		
+		// Notify backend for cleanup
+		await fetch(`${API_BASE}/stream/${connectionId}`, {
+			method: 'DELETE',
+			headers: { 'Accept': 'application/json' }
+		}).catch(() => {
+			// Cleanup failed - connection already closed
+		});
+	} catch (e) {
+		console.debug('Connection cleanup completed:', connectionId);
+	}
+}
+
+/**
+ * Generate itinerary with EventSource streaming (CRITICAL: More reliable than fetch)
  * Single-button auto-flow: skeleton appears quickly → progress → full itinerary
  */
 export async function generateItineraryStream(
@@ -480,11 +583,34 @@ export async function generateItineraryStream(
 	callbacks: StreamingCallbacks,
 	signal?: AbortSignal
 ): Promise<void> {
+	// Check usage tracking and show warning if approaching limit
+	const usageCheck = UsageTracker.checkUsageWarning();
+	if (usageCheck.shouldWarn) {
+		const minutes = Math.ceil(usageCheck.timeUntilReset / (1000 * 60));
+		const warningMessage = `⚠️ You've used ${usageCheck.count}/6 generations this hour. Limit resets in ${minutes} minutes.`;
+		
+		if (usageCheck.count >= 6) {
+			throw new Error(`🚫 Hourly generation limit reached (6/6). Please wait ${minutes} minutes before trying again.`);
+		} else {
+			console.warn(warningMessage);
+			// Show warning to user via callback
+			callbacks.onUpdate({
+				stage: 'analyzing',
+				message: `${warningMessage} Proceeding with generation...`,
+				progress: 0
+			});
+			await new Promise(resolve => setTimeout(resolve, 2000)); // Show warning for 2s
+		}
+	}
+
 	// Enhanced rate limiting with browser fingerprinting
 	const sessionId = generateSessionId();
 	if (!apiRateLimiter.isAllowed(sessionId)) {
 		throw new Error('🛡️ Rate limit exceeded. Please wait before trying again.');
 	}
+
+	// Record usage for tracking
+	UsageTracker.recordUsage();
 
 	// Comprehensive input sanitization
 	const sanitizedPayload = sanitizeSkeletonRequest(payload);
@@ -494,7 +620,7 @@ export async function generateItineraryStream(
 		throw new Error('🚨 Invalid destination provided');
 	}
 
-	console.log('🚀 Starting streaming itinerary generation');
+	console.log('🚀 Starting EventSource streaming itinerary generation');
 	
 	// Initial progress state
 	callbacks.onUpdate({
@@ -503,104 +629,221 @@ export async function generateItineraryStream(
 		progress: 0
 	});
 
-	// Use fetch with streaming response (since EventSource doesn't support POST)
+	// Generate unique connection ID for cleanup tracking
+	const connectionId = crypto.randomUUID();
+	let skeleton: SkeletonPreview | undefined;
+	let isGenerating = false;
+	
+	// Prevent multiple concurrent streams
+	if (Array.from(activeConnections.values()).some(conn => conn.isActive)) {
+		throw new Error('⚠️ Generation already in progress. Please wait for completion.');
+	}
+
 	try {
-		const response = await fetch(`${API_BASE}/generate_itinerary_stream`, {
+		isGenerating = true;
+		
+		// First create job, then stream with EventSource (hybrid approach for POST support)
+		const createResponse = await fetch(`${API_BASE}/generate_itinerary_stream`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				'Accept': 'text/event-stream',
-				'X-Atlas-Api-Version': 'v2-stream',
+				'X-Connection-ID': connectionId,
 				...API_CONFIG.headers
 			},
 			body: JSON.stringify(sanitizedPayload),
 			signal
 		});
-
-		if (!response.ok) {
-			const text = await response.text().catch(() => '');
-			throw new Error(`Stream failed (${response.status}): ${text}`);
+		
+		if (!createResponse.ok) {
+			const text = await createResponse.text().catch(() => '');
+			throw new Error(`Stream initialization failed (${createResponse.status}): ${text}`);
 		}
-
-		const reader = response.body?.getReader();
-		if (!reader) {
-			throw new Error('No response stream available');
+		
+		const { job_id, stream_url } = await createResponse.json();
+		if (!job_id) {
+			throw new Error('Stream initialization succeeded but no job_id returned');
 		}
+		
+		// Now connect to EventSource stream with the job_id
+		const streamEndpoint = stream_url || `${API_BASE}/stream/${job_id}`;
+		const eventSource = new EventSource(streamEndpoint, {
+			withCredentials: false
+		});
+		
+		// Register connection for tracking
+		const connectionState: ConnectionState = {
+			id: connectionId,
+			isActive: true,
+			startTime: Date.now(),
+			lastHeartbeat: Date.now(),
+			eventSource
+		};
+		activeConnections.set(connectionId, connectionState);
 
-		const decoder = new TextDecoder();
-		let buffer = '';
-		let skeleton: SkeletonPreview | undefined;
-
-		try {
-			while (true) {
-				const { done, value } = await reader.read();
-				
-				if (done) break;
-				
-				buffer += decoder.decode(value, { stream: true });
-				const lines = buffer.split('\n');
-				buffer = lines.pop() || '';
-
-				for (const line of lines) {
-					if (!line.trim()) continue;
-					
-					// Parse SSE format: "event: type" and "data: json"
-					if (line.startsWith('event: ')) {
-						const eventType = line.substring(7);
-						continue;
-					}
-					
-					if (line.startsWith('data: ')) {
-						try {
-							const data = JSON.parse(line.substring(6));
-							// Determine event type from the previous line or data content
-							const eventType = data.stage || 'progress';
-							
-							await handleStreamEvent({
-								type: eventType === 'planning' ? 'progress' : 
-								      eventType === 'generating' ? 'progress_update' : 
-								      data.architecture ? 'skeleton' : 
-								      data.itinerary ? 'complete' : 'progress',
-								...data
-							}, callbacks, skeleton);
-							
-							// Store skeleton when received
-							if (data.architecture) {
-								skeleton = data;
-							}
-						} catch (parseError) {
-							console.warn('Failed to parse stream event:', line, parseError);
-						}
-					}
-				}
+		// Set generous timeout (8 minutes for complex generations)
+		const GENERATION_TIMEOUT = 8 * 60 * 1000;
+		const HEARTBEAT_TIMEOUT = 45 * 1000;
+		
+		const generationTimeout = setTimeout(() => {
+			eventSource.close();
+			callbacks.onError('Generation timed out after 8 minutes', skeleton);
+			cleanupConnection(connectionId);
+		}, GENERATION_TIMEOUT);
+		
+		// Heartbeat monitoring for Path B operations
+		const heartbeatMonitor = setInterval(() => {
+			const now = Date.now();
+			const connection = activeConnections.get(connectionId);
+			
+			if (connection && now - connection.lastHeartbeat > HEARTBEAT_TIMEOUT) {
+				// Heartbeat missed - connection likely failed
+				console.warn('💔 Heartbeat timeout - connection may have failed');
+				eventSource.close();
+				callbacks.onError('Connection lost during generation', skeleton);
+				cleanupConnection(connectionId);
 			}
-		} finally {
-			reader.releaseLock();
-		}
+		}, 10000); // Check every 10 seconds
 
+		// Handle stream events
+		eventSource.onmessage = async (event) => {
+			try {
+				const data = JSON.parse(event.data);
+				
+				// Update heartbeat timestamp
+				const connection = activeConnections.get(connectionId);
+				if (connection) {
+					connection.lastHeartbeat = Date.now();
+				}
+				
+				// Determine event type from data content
+				const eventType = data.architecture ? 'skeleton' : 
+				                 data.itinerary ? 'complete' : 
+				                 data.heartbeat ? 'heartbeat' :
+				                 data.stage === 'error' ? 'error' :
+				                 'progress';
+				
+				await handleStreamEvent({
+					type: eventType,
+					...data
+				}, callbacks, skeleton);
+				
+				// Store skeleton when received
+				if (data.architecture) {
+					skeleton = data;
+				}
+				
+				// Clean up on completion or error
+				if (data.stage === 'complete' || data.stage === 'error') {
+					clearTimeout(generationTimeout);
+					clearInterval(heartbeatMonitor);
+					eventSource.close();
+					cleanupConnection(connectionId);
+				}
+				
+			} catch (parseError) {
+				console.warn('Failed to parse stream event:', event.data, parseError);
+			}
+		};
+		
+		eventSource.onerror = (error) => {
+			console.error('EventSource error:', error);
+			clearTimeout(generationTimeout);
+			clearInterval(heartbeatMonitor);
+			
+			// Provide graceful degradation if skeleton available
+			if (skeleton) {
+				callbacks.onUpdate({
+					stage: 'error',
+					message: 'Connection interrupted, but your trip structure is preserved',
+					progress: 15,
+					error: 'Stream connection failed',
+					skeleton,
+					canRetry: true
+				});
+			} else {
+				callbacks.onError('Stream connection failed', skeleton);
+			}
+			
+			cleanupConnection(connectionId);
+		};
+		
+		// Cleanup on page unload
+		const cleanup = () => {
+			eventSource.close();
+			cleanupConnection(connectionId);
+		};
+		
+		window.addEventListener('beforeunload', cleanup);
+		if (signal) {
+			signal.addEventListener('abort', cleanup);
+		}
+		
+		// Return promise that resolves when stream completes
+		return new Promise<void>((resolve, reject) => {
+			eventSource.addEventListener('message', (event) => {
+				const data = JSON.parse(event.data);
+				if (data.stage === 'complete') {
+					resolve();
+				} else if (data.stage === 'error') {
+					reject(new Error(data.message || 'Generation failed'));
+				}
+			});
+			
+			eventSource.addEventListener('error', () => {
+				reject(new Error('Stream connection failed'));
+			});
+		});
+		
 	} catch (error) {
 		const errorMessage = error instanceof Error ? error.message : 'Generation failed';
 		callbacks.onError(errorMessage, skeleton);
 		throw error;
+	} finally {
+		isGenerating = false;
 	}
 }
 
 /**
  * Handle individual stream events with user-focused updates
+ * Compatible with both EventSource and manual event handling
  */
 async function handleStreamEvent(
 	data: any, 
 	callbacks: StreamingCallbacks, 
 	currentSkeleton?: SkeletonPreview
 ) {
-	switch (data.type) {
+	const eventType = data.type || data.stage || 'unknown';
+	
+	switch (eventType) {
 		case 'progress':
+		case 'planning':
+		case 'analyzing':
 			callbacks.onUpdate({
 				stage: 'analyzing',
 				message: data.message || 'Processing your trip...',
 				progress: Math.max(0, Math.min(100, data.progress || 0)),
 				skeleton: currentSkeleton
 			});
+			break;
+
+		case 'heartbeat':
+			// Backend sending keep-alive (every 35s during Path B)
+			if (data.heartbeat) {
+				const heartbeatMessages = [
+					'Still working on your perfect itinerary...',
+					'Finding the best activities for you...',
+					'Crafting detailed recommendations...',
+					'Almost there, adding finishing touches...'
+				];
+				const randomMessage = heartbeatMessages[Math.floor(Math.random() * heartbeatMessages.length)];
+				
+				callbacks.onUpdate({
+					stage: 'generating',
+					message: data.message || randomMessage,
+					progress: Math.max(45, Math.min(85, data.progress || 65)), // Gradual increase 45% → 85%
+					skeleton: currentSkeleton
+				});
+			}
 			break;
 
 		case 'skeleton':
@@ -611,24 +854,52 @@ async function handleStreamEvent(
 			};
 			const quality = data.quality;
 			
-			// Focus on user value: speed and quality, not technical details
-			const isHighQuality = quality?.score >= 85;
-			const isOptimized = data.tokens_saved || data.generation_method === 'deterministic';
-			const message = isOptimized && isHighQuality
-				? 'Great trip structure found! Adding detailed activities...'
-				: isHighQuality 
-				? 'Excellent structure ready! Crafting your adventure details...'
-				: 'Trip structure complete! Adding detailed activities...';
+			// Path detection for optimal UX
+			const isPathC = data.tokens_saved || data.generation_method === 'deterministic';
+			const isSimpleCity = skeleton.architecture?.pattern === 'single_base' && 
+			                   skeleton.unique_bases?.length === 1 && 
+			                   skeleton.timeline?.length <= 5;
 			
-			callbacks.onUpdate({
-				stage: 'skeleton_ready',
-				message,
-				progress: isOptimized ? 15 : 10, // Slightly faster progress for optimized routes
-				skeleton,
-				quality
-			});
+			if (isPathC && isSimpleCity) {
+				// Path C: Anticipation Panel → Direct to full itinerary
+				callbacks.onUpdate({
+					stage: 'anticipation',
+					message: 'Crafting your perfect city adventure...',
+					progress: 25,
+					// Include minimal "trip at a glance" data
+					tripGlance: {
+						days: skeleton.timeline?.length || 3,
+						location: skeleton.unique_bases?.[0] || 'Your destination',
+						pattern: 'City Explorer'
+					}
+				});
+			} else {
+				// Path B: Full Skeleton Preview (2-3s)
+				callbacks.onUpdate({
+					stage: 'skeleton_ready',
+					message: 'Trip structure complete! Drafting your daily adventures...',
+					progress: 15,
+					skeleton,
+					quality,
+					// Enhanced skeleton data for rich preview
+					skeletonEnhanced: {
+						patternBadge: skeleton.architecture?.pattern === 'single_base' ? 'Single-Base' :
+						              skeleton.architecture?.pattern === 'multi_hub' ? 'Multi-Hub' : 'Linear',
+						basesChips: (skeleton.unique_bases || []).map((base: string) => ({
+							name: base,
+							nights: (skeleton.timeline || []).filter((day: any) => day.base_location === base).length
+						})),
+						hasRelocations: (skeleton.timeline || []).some((day: any) => day.is_travel_day),
+						reasoning: skeleton.architecture?.rationale
+					}
+				});
+			}
 			break;
 
+		case 'generating':
+		case 'activities': 
+		case 'logistics':
+		case 'finalizing':
 		case 'progress_update':
 			callbacks.onUpdate({
 				stage: 'generating',
@@ -639,31 +910,44 @@ async function handleStreamEvent(
 			break;
 
 		case 'complete':
-			const itinerary = data.itinerary;
-			callbacks.onUpdate({
-				stage: 'complete',
-				message: 'Your adventure is ready!',
-				progress: 100,
-				itinerary
-			});
-			callbacks.onComplete(itinerary);
+			const itinerary = data.itinerary || data.result;
+			if (itinerary) {
+				callbacks.onUpdate({
+					stage: 'complete',
+					message: 'Your adventure is ready!',
+					progress: 100,
+					itinerary
+				});
+				callbacks.onComplete(itinerary);
+			} else {
+				console.warn('Complete event received but no itinerary data found');
+			}
 			break;
 
 		case 'error':
-			const errorMessage = data.message || 'Generation failed. Please try again.';
+			const errorMessage = data.message || data.error || 'Generation failed. Please try again.';
 			callbacks.onUpdate({
 				stage: 'error',
 				message: errorMessage,
 				progress: 0,
 				error: errorMessage,
-				canRetry: true,
+				canRetry: data.recoverable !== false,
 				skeleton: currentSkeleton
 			});
 			callbacks.onError(errorMessage, currentSkeleton);
 			break;
 
 		default:
-			console.log('Unknown stream event type:', data.type);
+			console.log('Unknown stream event:', eventType, data);
+			// Try to extract meaningful progress info even from unknown events
+			if (data.progress !== undefined) {
+				callbacks.onUpdate({
+					stage: 'generating',
+					message: data.message || 'Processing...',
+					progress: Math.max(0, Math.min(100, data.progress)),
+					skeleton: currentSkeleton
+				});
+			}
 	}
 }
 
