@@ -150,8 +150,8 @@ function getCSPHeaders() {
 
 	// Add environment-specific connect-src rules
 	const connectSrc = isDev
-		? "connect-src 'self' https://api.maptiler.com http://127.0.0.1:8000 http://localhost:8000 wss: ws:"
-		: "connect-src 'self' https://api.maptiler.com https: wss: ws:";
+		? "connect-src 'self' https://api.maptiler.com http://127.0.0.1:8000 http://localhost:8000 https://ai-itinerary-backend-961837492888.asia-south1.run.app wss: ws:"
+		: "connect-src 'self' https://api.maptiler.com https://ai-itinerary-backend-961837492888.asia-south1.run.app https://*.run.app https://ai-itinerary-backend.onrender.com https: wss: ws:";
 
 	return baseDirectives.concat([connectSrc]).join('; ');
 }
