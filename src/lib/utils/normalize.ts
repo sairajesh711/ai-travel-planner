@@ -81,6 +81,7 @@ export function getAdventureHook(city: string, rationale?: string): string {
 
 export function getExperienceTeases(city: string): string[] {
 	const teases: Record<string, string[]> = {
+		// Morocco
 		'Marrakech': ["Atlas Mountains at your doorstep", "Vibrant souks and royal palaces", "Sunset from Jemaa el-Fnaa"],
 		'Fes': ["World's oldest university", "Labyrinthine medina adventures", "Master craftsmen at work"],
 		'Fez': ["World's oldest university", "Labyrinthine medina adventures", "Master craftsmen at work"],
@@ -90,14 +91,54 @@ export function getExperienceTeases(city: string): string[] {
 		'Chefchaouen': ["Blue-washed mountain town", "Rif Mountains hiking", "Artisan workshops"],
 		'Tangier': ["Strait of Gibraltar views", "Literary history walks", "Cave of Hercules"],
 		'Essaouira': ["Atlantic breeze and ramparts", "Fresh seafood by the harbor", "Argan oil cooperatives"],
-		'Ouarzazate': ["Sahara Desert gateway", "Film studio visits", "Kasbahs and oases"]
+		'Ouarzazate': ["Sahara Desert gateway", "Film studio visits", "Kasbahs and oases"],
+		
+		// Spain
+		'Barcelona': ["Gaudí's architectural masterpieces", "Gothic Quarter wandering", "Mediterranean beaches"],
+		'Madrid': ["World-class art museums", "Royal Palace grandeur", "Vibrant tapas culture"],
+		'Granada': ["Alhambra palace complex", "Andalusian architecture", "Flamenco performances"],
+		'Seville': ["Cathedral and Giralda tower", "Alcázar royal palace", "Traditional flamenco shows"],
+		'Valencia': ["City of Arts and Sciences", "Paella birthplace", "Mediterranean coastline"],
+		'Bilbao': ["Guggenheim Museum", "Basque culinary traditions", "Industrial heritage tours"],
+		'San Sebastian': ["World-renowned pintxos bars", "Stunning La Concha beach", "International film festival"],
+		
+		// France
+		'Paris': ["Iconic landmarks and museums", "Café culture experiences", "Seine river walks"],
+		'Lyon': ["Renaissance architecture", "Gourmet dining capital", "Silk district exploration"],
+		'Nice': ["French Riviera glamour", "Mediterranean promenades", "Art and culture scene"],
+		'Bordeaux': ["World-class wine regions", "18th-century architecture", "Garonne riverfront"],
+		
+		// Italy
+		'Rome': ["Ancient ruins and history", "Vatican City treasures", "Authentic Roman cuisine"],
+		'Florence': ["Renaissance art masterpieces", "Architectural marvels", "Tuscan countryside access"],
+		'Venice': ["Canal city romance", "St. Mark's Square", "Murano glass workshops"],
+		'Milan': ["Fashion and design capital", "Gothic cathedral splendor", "Aperitivo culture"],
+		
+		// Portugal
+		'Lisbon': ["Historic tram rides", "Fado music evenings", "Pastéis de nata tastings"],
+		'Porto': ["Port wine cellars", "Azulejo tile art", "Douro river cruises"],
+		
+		// United Kingdom
+		'London': ["Royal palaces and history", "World-class museums", "Vibrant pub culture"],
+		'Edinburgh': ["Medieval Old Town", "Festival city atmosphere", "Scottish Highland access"],
+		
+		// Germany
+		'Berlin': ["Cold War history", "Vibrant arts scene", "Beer garden culture"],
+		'Munich': ["Bavarian traditions", "Beer halls and gardens", "Alpine mountain access"],
+		
+		// Netherlands
+		'Amsterdam': ["Canal ring UNESCO site", "World-class museums", "Cycling culture"],
+		
+		// Generic fallbacks by region
+		'Generic-Europe': ["Historic city centers", "Local culinary specialties", "Cultural landmarks"]
 	};
 	
-	return teases[city] || ["Unique local experiences", "Hidden cultural gems"];
+	return teases[city] || [`Explore ${city}'s local culture`, `Discover ${city}'s hidden gems`, `Experience authentic ${city} life`];
 }
 
 export function getDestinationEmoji(city: string): string {
 	const emojis: Record<string, string> = {
+		// Morocco
 		'Marrakech': '🏔️',
 		'Fes': '🏛️',
 		'Fez': '🏛️',
@@ -107,7 +148,43 @@ export function getDestinationEmoji(city: string): string {
 		'Chefchaouen': '💙',
 		'Tangier': '🌅',
 		'Essaouira': '🏰',
-		'Ouarzazate': '🏜️'
+		'Ouarzazate': '🏜️',
+		
+		// Spain
+		'Barcelona': '🏛️',
+		'Madrid': '👑',
+		'Granada': '🕌',
+		'Seville': '💃',
+		'Valencia': '🥘',
+		'Bilbao': '🏛️',
+		'San Sebastian': '🏖️',
+		
+		// France
+		'Paris': '🗼',
+		'Lyon': '🍽️',
+		'Nice': '🌅',
+		'Bordeaux': '🍷',
+		
+		// Italy
+		'Rome': '🏛️',
+		'Florence': '🎨',
+		'Venice': '🚤',
+		'Milan': '👗',
+		
+		// Portugal
+		'Lisbon': '🚋',
+		'Porto': '🍷',
+		
+		// United Kingdom
+		'London': '👑',
+		'Edinburgh': '🏰',
+		
+		// Germany
+		'Berlin': '🧱',
+		'Munich': '🍺',
+		
+		// Netherlands
+		'Amsterdam': '🚲'
 	};
 	
 	return emojis[city] || '🌟';
@@ -118,18 +195,22 @@ export function getJourneyTransition(travel: any): string {
 	
 	const mode = travel.transport_mode?.toLowerCase();
 	const hours = travel.estimated_hours;
+	const toCity = travel.to_city;
 	
 	if (mode === 'bus') {
-		return `🚌 Scenic journey through ${hours}h of Atlas beauty`;
+		return `🚌 Scenic ${hours}h journey to ${toCity}`;
 	}
 	if (mode === 'train') {
-		return `🚂 High-speed rail through Morocco's heartland`;
+		return `🚂 High-speed rail to ${toCity} (${hours}h)`;
 	}
 	if (mode === 'flight' || mode === 'plane') {
-		return `✈️ Quick flight over stunning landscapes`;
+		return `✈️ Quick flight to ${toCity}`;
+	}
+	if (mode === 'car' || mode === 'drive') {
+		return `🚗 Road trip to ${toCity} (${hours}h)`;
 	}
 	
-	return `🗺️ Journey to ${travel.to_city} (${hours}h)`;
+	return `🗺️ Journey to ${toCity} (${hours}h)`;
 }
 
 export function getDayRange(base: any, baseIndex: number, allBases?: any[]): string {

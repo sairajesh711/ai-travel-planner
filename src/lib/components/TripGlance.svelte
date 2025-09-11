@@ -6,16 +6,25 @@
 	export let itinerary: ItineraryResponse;
 	export let collapsed = false;
 
+	// Validate itinerary data to prevent corrupted rendering
+	$: isValidItinerary = itinerary && 
+		itinerary.destination && 
+		itinerary.total_days && 
+		itinerary.daily_plan && 
+		Array.isArray(itinerary.daily_plan) && 
+		itinerary.daily_plan.length > 0;
+
 	// Calculate trip summary data
-	$: totalBases = itinerary.unique_bases?.length || 0;
-	$: patternText = getPatternDisplayText(itinerary.trip_architecture?.pattern || '');
+	$: totalBases = itinerary?.unique_bases?.length || 0;
+	$: patternText = getPatternDisplayText(itinerary?.trip_architecture?.pattern || '');
 	
 	// Dynamic personality for trip characteristics
-	$: tripPersonality = getTripPersonality();
-	$: basesPersonality = getBasesPersonality(totalBases);
-	$: activitiesPersonality = getActivitiesPersonality();
+	$: tripPersonality = isValidItinerary ? getTripPersonality() : '';
+	$: basesPersonality = isValidItinerary ? getBasesPersonality(totalBases) : '';
+	$: activitiesPersonality = isValidItinerary ? getActivitiesPersonality() : '';
 	
 	function getTripPersonality(): string {
+		if (!isValidItinerary) return '';
 		const days = itinerary.total_days;
 		const travelers = itinerary.travelers_count || 1;
 		
@@ -31,6 +40,7 @@
 	}
 	
 	function getActivitiesPersonality(): string {
+		if (!isValidItinerary) return '';
 		const total = itinerary.daily_plan.reduce((sum, day) => sum + (day.activities?.length || 0), 0);
 		if (total <= 10) return 'Perfectly paced with quality experiences!';
 		if (total <= 20) return 'A great mix of must-sees and hidden gems!';
@@ -38,7 +48,7 @@
 	}
 	
 	// Group daily plans by base location with nights calculation
-	$: basesSummary = itinerary.daily_plan.reduce((bases, day) => {
+	$: basesSummary = isValidItinerary ? itinerary.daily_plan.reduce((bases, day) => {
 		const base = day.base_location;
 		if (!bases[base]) {
 			bases[base] = { nights: 0, days: 0, activities: 0 };
@@ -49,15 +59,15 @@
 		}
 		bases[base].activities += day.activities?.length || 0;
 		return bases;
-	}, {} as Record<string, { nights: number, days: number, activities: number }>);
+	}, {} as Record<string, { nights: number, days: number, activities: number }>) : {};
 
-	$: topActivities = itinerary.daily_plan
+	$: topActivities = isValidItinerary ? itinerary.daily_plan
 		.flatMap(day => day.activities || [])
 		.filter(activity => activity.category)
 		.reduce((acc, activity) => {
 			acc[activity.category] = (acc[activity.category] || 0) + 1;
 			return acc;
-		}, {} as Record<string, number>);
+		}, {} as Record<string, number>) : {};
 
 	$: topCategories = Object.entries(topActivities)
 		.sort(([,a], [,b]) => b - a)
@@ -69,6 +79,7 @@
 	}
 </script>
 
+{#if isValidItinerary}
 <div class="trip-glance" class:collapsed>
 	<header class="glance-header">
 		<div class="header-content">
@@ -153,6 +164,7 @@
 		</div>
 	{/if}
 </div>
+{/if}
 
 <style>
 	.trip-glance {
