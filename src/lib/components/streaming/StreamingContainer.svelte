@@ -107,22 +107,20 @@
 
 	// Convert skeleton to basic itinerary structure
 	function convertSkeletonToItinerary(skeleton: any): ItineraryResponse {
-		// Use same extraction logic as normalizeSkeleton
-		const baseAllocation = skeleton.trip_structure?.base_allocation || [];
-		const travelDays = skeleton.trip_structure?.travel_days || [];
+		
+		// Extract architecture from either location
 		const architecture = skeleton.trip_structure?.architecture || skeleton.architecture || {
 			pattern: 'single_base',
 			total_bases: 1,
 			total_relocations: 0
 		};
 		
-		// Extract unique bases from base_allocation primarily
+		// Extract timeline data
+		const timeline = skeleton.trip_structure?.timeline || skeleton.timeline || [];
+		// Extract unique bases from multiple possible locations
 		const uniqueBases = skeleton.trip_structure?.unique_bases || 
 		                   skeleton.unique_bases || 
-		                   Array.from(new Set(baseAllocation.map((base: any) => base.city).filter(Boolean)));
-		
-		// Create timeline from base_allocation (same as extractTimelineFromBaseAllocation)
-		const timeline = extractTimelineFromBases(baseAllocation, travelDays);
+		                   Array.from(new Set(timeline.map((day: any) => day.base_location).filter(Boolean)));
 		
 		const itinerary: ItineraryResponse = {
 			destination: request.destination,
@@ -155,42 +153,6 @@
 		};
 		
 		return itinerary;
-	}
-
-	// Helper function to create timeline from base allocation (same logic as normalize.ts)
-	function extractTimelineFromBases(baseAllocation: any[], travelDays: any[]) {
-		if (!Array.isArray(baseAllocation)) return [];
-		
-		const timeline: any[] = [];
-		let currentDay = 1;
-		
-		baseAllocation.forEach((base, index) => {
-			// Add nights for this base
-			for (let night = 0; night < (base.nights || 1); night++) {
-				timeline.push({
-					day_number: currentDay++,
-					base_location: base.city,
-					is_travel_day: false,
-					sequence: base.sequence
-				});
-			}
-			
-			// Add travel day if there's a next destination
-			const travelDay = travelDays?.find(td => td.from_city === base.city);
-			if (travelDay) {
-				timeline.push({
-					day_number: travelDay.day_number,
-					base_location: travelDay.to_city,
-					is_travel_day: true,
-					from_city: travelDay.from_city,
-					to_city: travelDay.to_city,
-					transport_mode: travelDay.transport_mode,
-					estimated_hours: travelDay.estimated_hours
-				});
-			}
-		});
-		
-		return timeline.sort((a, b) => (a.day_number || 0) - (b.day_number || 0));
 	}
 
 	function calculateEndDate(): string {
