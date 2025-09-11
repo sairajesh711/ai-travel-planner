@@ -21,6 +21,7 @@
 	export let preferred_transport: Transport[] = ['walk', 'public_transit'];
 	export let max_daily_budget: number | null = null;
 	export let home_currency = '';
+	export let show_budget_details = false;
 	export let arrival_city = '';
 	export let departure_city = '';
 
@@ -128,6 +129,7 @@
 		// Add advanced options if provided
 		if (home_currency) payload.home_currency = home_currency;
 		if (max_daily_budget) payload.max_daily_budget = max_daily_budget;
+		if (show_budget_details) payload.show_budget_details = show_budget_details;
 		if (arrival_city) payload.arrival_city = arrival_city;
 		if (departure_city) payload.departure_city = departure_city;
 		
@@ -340,6 +342,20 @@
 									class="form-input"
 								/>
 							</div>
+						</div>
+						
+						<!-- Budget details opt-in -->
+						<div class="checkbox-wrapper">
+							<label class="checkbox-label">
+								<input
+									type="checkbox"
+									bind:checked={show_budget_details}
+									class="checkbox-input"
+								/>
+								<span class="checkmark"></span>
+								Include detailed budget breakdowns in itinerary
+								<span class="hint-text">Show daily spending estimates and cost analysis</span>
+							</label>
 						</div>
 					</div>
 					
@@ -832,5 +848,66 @@
 		.transport-chips {
 			justify-content: center;
 		}
+	}
+	
+	/* Checkbox styling */
+	.checkbox-wrapper {
+		margin-top: 1rem;
+		padding-top: 0.75rem;
+		border-top: 1px solid rgba(28, 25, 23, 0.1);
+	}
+	
+	.checkbox-label {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.5rem;
+		cursor: pointer;
+		font-size: 0.875rem;
+		line-height: 1.4;
+	}
+	
+	.checkbox-input {
+		opacity: 0;
+		position: absolute;
+		pointer-events: none;
+	}
+	
+	.checkmark {
+		width: 18px;
+		height: 18px;
+		border: 2px solid rgba(28, 25, 23, 0.3);
+		border-radius: 4px;
+		background: white;
+		flex-shrink: 0;
+		margin-top: 1px;
+		position: relative;
+		transition: all 0.2s ease;
+	}
+	
+	.checkbox-input:checked + .checkmark {
+		background: #059669;
+		border-color: #059669;
+	}
+	
+	.checkbox-input:checked + .checkmark::after {
+		content: '✓';
+		position: absolute;
+		top: -1px;
+		left: 2px;
+		color: white;
+		font-size: 12px;
+		font-weight: bold;
+	}
+	
+	.checkbox-label:hover .checkmark {
+		border-color: #059669;
+	}
+	
+	.hint-text {
+		display: block;
+		color: #6b7280;
+		font-size: 0.8rem;
+		margin-top: 2px;
+		font-style: italic;
 	}
 </style>

@@ -12,10 +12,14 @@
 	export let day: DayPlan;
 
 	let dayElement: HTMLElement;
+	let showBudgetDetails = false; // Opt-in budget display
 
 	// pull the 1–2 "crucial" notes (budget lines first)
 	$: budgetNotes = (day.notes || []).filter((n) => /Budget/i.test(n)).slice(0, 2);
 	$: otherNotes = (day.notes || []).filter((n) => !/Budget/i.test(n)).slice(0, 1);
+	
+	// Check if budget information is available
+	$: hasBudgetData = !!(day.budget || budgetNotes.length);
 
 	// Check if this day is selected
 	$: isSelected = $ui.selectedDay === day.day_index;
@@ -69,24 +73,38 @@
 >
 	<DayHeader {day} {isSelected} animated={true} interactive={true} on:select={handleDaySelect} />
 
-	{#if day.budget || budgetNotes.length || otherNotes.length}
+	{#if hasBudgetData || otherNotes.length || showBudgetDetails}
 		<div class="ai-insights" in:fade={{ duration: ANIMATIONS.DURATIONS.NORMAL, delay: 200 }}>
 			<div class="insights-content">
-				<!-- Structured budget display (new) -->
-				{#if day.budget}
+				<!-- Budget toggle - show link if budget data available but not shown -->
+				{#if hasBudgetData && !showBudgetDetails}
+					<button class="budget-toggle-link" on:click={() => showBudgetDetails = true}>
+						💰 Show budget details
+					</button>
+				{/if}
+				
+				<!-- Structured budget display (opt-in) -->
+				{#if day.budget && showBudgetDetails}
 					<div class="insight-budget-display">
 						<BudgetDisplay budget={day.budget} compact={false} />
 					</div>
 				{/if}
 				
-				<!-- Fallback to text-based budget notes (backward compatibility) -->
-				{#if !day.budget && budgetNotes.length}
+				<!-- Fallback to text-based budget notes (backward compatibility, opt-in) -->
+				{#if !day.budget && budgetNotes.length && showBudgetDetails}
 					{#each budgetNotes as note}
 						<div class="insight-note budget-note">{note}</div>
 					{/each}
 				{/if}
 				
-				<!-- Other notes -->
+				<!-- Hide budget toggle - show if budget details are visible -->
+				{#if hasBudgetData && showBudgetDetails}
+					<button class="budget-toggle-link hide" on:click={() => showBudgetDetails = false}>
+						Hide budget details
+					</button>
+				{/if}
+				
+				<!-- Other notes (always visible) -->
 				{#each otherNotes as note}
 					<div class="insight-note general-note">{note}</div>
 				{/each}
@@ -157,6 +175,41 @@
 
 	.insight-budget-display {
 		margin: -4px -8px; /* Extend budget display to container edges */
+	}
+	
+	/* Budget toggle button styling */
+	.budget-toggle-link {
+		background: none;
+		border: none;
+		color: #059669;
+		font-family: var(--font-handwriting, 'Caveat', cursive);
+		font-size: 0.9rem;
+		font-weight: 500;
+		cursor: pointer;
+		padding: 4px 0;
+		margin: 4px 0;
+		text-decoration: underline;
+		text-decoration-color: transparent;
+		transition: all 0.2s ease;
+	}
+	
+	.budget-toggle-link:hover {
+		color: #047857;
+		text-decoration-color: #047857;
+		transform: translateX(2px);
+	}
+	
+	.budget-toggle-link.hide {
+		color: #6b7280;
+		font-size: 0.8rem;
+		opacity: 0.7;
+		margin-top: 8px;
+	}
+	
+	.budget-toggle-link.hide:hover {
+		color: #4b5563;
+		text-decoration-color: #4b5563;
+		transform: none;
 	}
 
 	.insights-content::before {
