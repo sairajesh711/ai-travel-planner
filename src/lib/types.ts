@@ -98,6 +98,8 @@ export type DayPlan = {
 	activities: Activity[];
 	notes: string[];
 	budget?: BudgetSummary | null; // Optional structured budget data
+	base_location?: string; // Which city/base you're staying in
+	is_travel_day?: boolean; // Whether this is primarily a travel day
 };
 
 export type Logistics = {
@@ -140,6 +142,7 @@ export type ItineraryResponse = {
 	daily_plan: DayPlan[];
 	logistics?: Logistics | null;
 	trip_architecture?: TripArchitecture | null; // New optional field
+	unique_bases?: string[]; // Cities visited in the trip
 	meta: Meta;
 };
 
@@ -162,6 +165,7 @@ export interface ItineraryRequest {
 	// NEW
 	home_currency?: string; // e.g., "GBP"
 	max_daily_budget?: number; // in home_currency
+	show_budget_details?: boolean; // Opt-in budget display
 	arrival_city?: string; // Hybrid Powerhouse feature
 	departure_city?: string; // Hybrid Powerhouse feature
 	preferred_pattern?: 'single_base' | 'multi_hub' | 'linear'; // Trip pattern preference

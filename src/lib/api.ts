@@ -4,9 +4,10 @@ import type { ItineraryRequest, ItineraryResponse, HybridJobResponse, HybridJobS
 // === STREAMING API TYPES ===
 
 export interface StreamingState {
-	stage: 'analyzing' | 'anticipation' | 'skeleton_ready' | 'generating' | 'complete' | 'error';
+	stage: 'analyzing' | 'anticipation' | 'skeleton_ready' | 'generating' | 'heartbeat' | 'complete' | 'error';
 	message: string;
 	progress: number;
+	sequence?: number; // FIXED: Add sequence field for event ordering
 	skeleton?: SkeletonPreview;
 	quality?: QualityAssessment;
 	itinerary?: ItineraryResponse;
@@ -553,7 +554,7 @@ interface ConnectionState {
 	isActive: boolean;
 	startTime: number;
 	lastHeartbeat: number;
-	eventSource?: EventSource;
+	reader?: ReadableStreamDefaultReader<Uint8Array>; // Changed from EventSource
 	jobId?: string; // Track backend job_id for correlation
 	generationPath?: 'deterministic' | 'ai_strategic';
 }
@@ -566,8 +567,8 @@ let activeConnections = new Map<string, ConnectionState>();
 async function cleanupConnection(connectionId: string): Promise<void> {
 	try {
 		const connection = activeConnections.get(connectionId);
-		if (connection?.eventSource) {
-			connection.eventSource.close();
+		if (connection?.reader) {
+			connection.reader.releaseLock();
 		}
 		activeConnections.delete(connectionId);
 		
@@ -651,7 +652,7 @@ async function fallbackToTwoCallPattern(
 }
 
 /**
- * Generate itinerary with EventSource streaming (CRITICAL: More reliable than fetch)
+ * Generate itinerary with fetch + ReadableStream streaming (CRITICAL: EventSource can't POST)
  * Single-button auto-flow: skeleton appears quickly → progress → full itinerary
  */
 export async function generateItineraryStream(
@@ -696,7 +697,9 @@ export async function generateItineraryStream(
 		throw new Error('🚨 Invalid destination provided');
 	}
 
-	console.log('🚀 Starting EventSource streaming itinerary generation');
+	console.log('🚀 Starting fetch + ReadableStream streaming itinerary generation');
+	console.log('🔗 API Base:', API_BASE);
+	console.log('📦 Payload:', sanitizedPayload);
 	
 	// Initial progress state
 	callbacks.onUpdate({
@@ -710,6 +713,14 @@ export async function generateItineraryStream(
 	let skeleton: SkeletonPreview | undefined;
 	let isGenerating = false;
 	let currentPath: 'deterministic' | 'ai_strategic' | undefined;
+	let hasCompleted = false; // CRITICAL FIX: Prevent end-of-stream fallback after completion
+	
+	// FIXED: Declare timeout and monitor variables in proper scope
+	let handshakeTimeout: NodeJS.Timeout;
+	let progressiveTimeout1: NodeJS.Timeout;
+	let progressiveTimeout2: NodeJS.Timeout;
+	let generationTimeout: NodeJS.Timeout;
+	let heartbeatMonitor: NodeJS.Timeout;
 	
 	// Prevent multiple concurrent streams
 	if (Array.from(activeConnections.values()).some(conn => conn.isActive)) {
@@ -717,216 +728,348 @@ export async function generateItineraryStream(
 	}
 
 	// Handshake timeout for auto-fallback to two-call pattern
-	const HANDSHAKE_TIMEOUT = 10000; // 10 seconds
-	const HEARTBEAT_GRACE_MS = 60000; // 60 seconds
+	const HANDSHAKE_TIMEOUT = 20000; // 20 seconds - more generous for slow networks
+	const HEARTBEAT_GRACE_MS = 30000; // 30 seconds - earlier detection of failures
 
 	try {
 		isGenerating = true;
 		
-		// First create job, then stream with EventSource (hybrid approach for POST support)
-		const createResponse = await fetch(`${API_BASE}/generate_itinerary_stream`, {
+		// FIXED: Use AbortController for proper cleanup
+		const streamController = new AbortController();
+		console.log('📡 Making streaming request to:', `${API_BASE}/generate_itinerary_stream`);
+		const response = await fetch(`${API_BASE}/generate_itinerary_stream`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				'X-Connection-ID': connectionId,
-				...API_CONFIG.headers
+				'Accept': 'text/event-stream',
+				'X-Connection-ID': connectionId
+				// ✅ Minimal headers to avoid preflight issues
 			},
 			body: JSON.stringify(sanitizedPayload),
-			signal
+			signal: streamController.signal
 		});
 		
-		if (!createResponse.ok) {
-			const text = await createResponse.text().catch(() => '');
-			throw new Error(`Stream initialization failed (${createResponse.status}): ${text}`);
+		console.log('📊 Response status:', response.status, response.statusText);
+		console.log('📋 Response headers:', Object.fromEntries(response.headers.entries()));
+		
+		if (!response.ok) {
+			const text = await response.text().catch(() => '');
+			console.error('❌ Stream request failed:', response.status, text);
+			throw new Error(`Stream failed (${response.status}): ${text}`);
+		}
+
+		const reader = response.body?.getReader();
+		if (!reader) {
+			throw new Error('No response stream available');
 		}
 		
-		const { job_id, stream_url } = await createResponse.json();
-		if (!job_id) {
-			throw new Error('Stream initialization succeeded but no job_id returned');
-		}
-		
-		// Now connect to EventSource stream with the job_id
-		const streamEndpoint = stream_url || `${API_BASE}/stream/${job_id}`;
-		const eventSource = new EventSource(streamEndpoint, {
-			withCredentials: false
-		});
-		
-		// Register connection for tracking
+		// Register connection for tracking  
 		const connectionState: ConnectionState = {
 			id: connectionId,
 			isActive: true,
 			startTime: Date.now(),
 			lastHeartbeat: Date.now(),
-			eventSource
+			reader
 		};
 		activeConnections.set(connectionId, connectionState);
 
-		// Set generous timeout (8 minutes for complex generations)
+		// Set generous timeout (8 minutes for complex generations) 
 		const GENERATION_TIMEOUT = 8 * 60 * 1000;
-		const HEARTBEAT_TIMEOUT = 45 * 1000;
+		const HEARTBEAT_TIMEOUT = 5 * 60 * 1000; // 5 minutes - increased for complex itinerary generation
 		
-		// Handshake timeout - if no event within 10s, fallback to two-call
+		// Progressive handshake timeout with better UX messaging
 		let hasReceivedFirstEvent = false;
-		const handshakeTimeout = setTimeout(() => {
+		let handshakePhase = 0;
+		
+		// Progressive messaging for slow connections
+		progressiveTimeout1 = setTimeout(() => {
+			if (!hasReceivedFirstEvent && handshakePhase === 0) {
+				handshakePhase = 1;
+				callbacks.onUpdate({
+					stage: 'analyzing',
+					message: 'Still working on your trip analysis...',
+					progress: 2
+				});
+			}
+		}, 8000);
+		
+		progressiveTimeout2 = setTimeout(() => {
+			if (!hasReceivedFirstEvent && handshakePhase === 1) {
+				handshakePhase = 2;
+				callbacks.onUpdate({
+					stage: 'analyzing',
+					message: 'Taking longer than usual, switching to backup method...',
+					progress: 3
+				});
+			}
+		}, 15000);
+		
+		handshakeTimeout = setTimeout(() => {
 			if (!hasReceivedFirstEvent) {
-				console.warn('🔄 No SSE event received within 10s, falling back to two-call pattern');
-				eventSource.close();
+				console.warn('🔄 No SSE event received within 20s, falling back to two-call pattern');
+				streamController.abort(); // FIXED: Abort the fetch
+				reader.releaseLock();
 				cleanupConnection(connectionId);
 				// Trigger automatic fallback to skeleton → full generation
-				fallbackToTwoCallPattern(sanitizedPayload, callbacks, signal);
-				return;
+				return fallbackToTwoCallPattern(sanitizedPayload, callbacks, signal);
 			}
 		}, HANDSHAKE_TIMEOUT);
 		
-		const generationTimeout = setTimeout(() => {
-			eventSource.close();
+		generationTimeout = setTimeout(() => {
+			reader.releaseLock();
 			callbacks.onError('Generation timed out after 8 minutes', skeleton);
 			cleanupConnection(connectionId);
 		}, GENERATION_TIMEOUT);
 		
 		// Heartbeat monitoring for Path B operations
-		const heartbeatMonitor = setInterval(() => {
+		heartbeatMonitor = setInterval(() => {
 			const now = Date.now();
 			const connection = activeConnections.get(connectionId);
 			
 			if (connection && now - connection.lastHeartbeat > HEARTBEAT_TIMEOUT) {
 				// Heartbeat missed - connection likely failed
 				console.warn('💔 Heartbeat timeout - connection may have failed');
-				eventSource.close();
+				reader.releaseLock();
 				callbacks.onError('Connection lost during generation', skeleton);
 				cleanupConnection(connectionId);
 			}
 		}, 10000); // Check every 10 seconds
 
-		// Handle stream events
-		eventSource.onmessage = async (event) => {
-			try {
-				const data = JSON.parse(event.data);
+		// IMPROVED: Process ReadableStream chunks with sequence tracking
+		console.log('🔄 Starting to read stream chunks...');
+		const decoder = new TextDecoder();
+		let buffer = '';
+		let chunkCount = 0;
+		let lastSequence = 0;
+		let missedHeartbeats = 0;
+
+		try {
+			while (true) {
+				const { done, value } = await reader.read();
+				chunkCount++;
 				
-				// Clear handshake timeout on first event
-				if (!hasReceivedFirstEvent) {
-					hasReceivedFirstEvent = true;
-					clearTimeout(handshakeTimeout);
+				if (chunkCount <= 5) { // Log first 5 chunks for debugging
+					console.log(`📦 Chunk ${chunkCount}:`, done ? 'DONE' : `${value?.length} bytes`);
 				}
 				
-				// Update heartbeat timestamp
+				if (done) {
+					console.log('📡 Stream completed normally');
+					break;
+				}
+				
+				// Update activity timestamp on any data
 				const connection = activeConnections.get(connectionId);
 				if (connection) {
 					connection.lastHeartbeat = Date.now();
 				}
 				
-				// Track job_id for correlation and debugging
-				if (data.job_id) {
-					const connection = activeConnections.get(connectionId);
-					if (connection) {
-						connection.jobId = data.job_id;
-					}
-					console.log(`📊 Event correlation: job_id=${data.job_id}, connectionId=${connectionId}`);
-				}
-
-				// Handle route event for path detection (legacy data.path support)
-				if (data.path) {
-					currentPath = data.path;
-					const connection = activeConnections.get(connectionId);
-					if (connection) {
-						connection.generationPath = data.path;
-					}
-					console.log(`🛤️ Detected generation path: ${currentPath}`);
+				buffer += decoder.decode(value, { stream: true });
+				
+				// Process complete SSE frames (ending with \n\n)
+				let frameEnd;
+				while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
+					const frame = buffer.substring(0, frameEnd);
+					buffer = buffer.substring(frameEnd + 2);
 					
-					// Don't return - route events now trigger UI updates with routing stage
+					if (!frame.trim()) continue;
+					
+					// Parse SSE frame
+					const lines = frame.split('\n');
+					let eventType = 'message'; // Default per SSE spec
+					const dataLines: string[] = [];
+					
+					for (const line of lines) {
+						if (line.startsWith('event: ')) {
+							eventType = line.substring(7).trim();
+						} else if (line.startsWith('data: ')) {
+							dataLines.push(line.substring(6));
+						}
+					}
+					
+					if (dataLines.length === 0) continue;
+					
+					// Join multiple data lines with \n per SSE spec
+					const jsonStr = dataLines.join('\n');
+					
+					try {
+						const data = JSON.parse(jsonStr);
+						console.log(`🔍 Parsed SSE frame [${eventType}]:`, data.stage || data.type || eventType, `(${jsonStr.length} chars)`);
+						
+						// DEBUG: Log skeleton events specifically
+						if (eventType === 'skeleton' || data.stage === 'skeleton') {
+							console.log('🏗️ SKELETON FRAME DETECTED - RAW DATA:', jsonStr);
+						}
+						
+						// IMPROVED: Sequence validation for reliable ordering
+						if (data.sequence !== undefined) {
+							if (data.sequence <= lastSequence) {
+								console.warn(`⚠️ Duplicate/old sequence: ${data.sequence} (last: ${lastSequence})`);
+								continue; // Skip duplicate events
+							}
+							if (data.sequence > lastSequence + 1) {
+								console.warn(`⚠️ Sequence gap detected: ${lastSequence} → ${data.sequence}`);
+								// Could implement buffering here for out-of-order events
+							}
+							lastSequence = data.sequence;
+						}
+						
+						// Content-based fallback: treat any JSON with daily_plan as complete
+						if (data.daily_plan && !data.stage && !data.type) {
+							data.stage = 'complete';
+							data.itinerary = data;
+							console.log(`🎯 Content fallback: detected complete event from daily_plan`);
+						}
+						
+						// Clear handshake timeout on first event
+						if (!hasReceivedFirstEvent) {
+							hasReceivedFirstEvent = true;
+							clearTimeout(handshakeTimeout);
+							clearTimeout(progressiveTimeout1);
+							clearTimeout(progressiveTimeout2);
+							missedHeartbeats = 0; // Reset heartbeat counter
+						}
+						
+						// Track job_id for correlation and debugging
+						if (data.job_id) {
+							const connection = activeConnections.get(connectionId);
+							if (connection) {
+								connection.jobId = data.job_id;
+							}
+							console.log(`📊 Event correlation: job_id=${data.job_id}, connectionId=${connectionId}`);
+						}
+
+						// Handle route event for path detection (legacy data.path support)
+						if (data.path) {
+							currentPath = data.path;
+							const connection = activeConnections.get(connectionId);
+							if (connection) {
+								connection.generationPath = data.path;
+							}
+							console.log(`🛤️ Detected generation path: ${currentPath}`);
+						}
+						
+						// Store skeleton when received (supports both data shapes)
+						if (data.skeleton?.architecture || data.architecture) {
+							const raw = data.skeleton ?? data;
+							skeleton = {
+								architecture: raw.architecture,
+								timeline: raw.timeline ?? [],
+								unique_bases: raw.unique_bases ?? []
+							};
+						}
+						
+						// Process the event
+						const shouldExit = await handleStreamEvent({
+							type: data.stage || data.type || eventType,
+							...data
+						}, callbacks, skeleton, () => {
+							// Completion cleanup function
+							hasCompleted = true;
+							clearTimeout(handshakeTimeout);
+							clearTimeout(progressiveTimeout1);
+							clearTimeout(progressiveTimeout2);
+							clearTimeout(generationTimeout);
+							clearInterval(heartbeatMonitor);
+							reader.releaseLock();
+							cleanupConnection(connectionId);
+						});
+						
+						// If complete event processed, exit immediately
+						if (shouldExit) {
+							return;
+						}
+						
+					} catch (parseError) {
+						console.warn('Failed to parse SSE frame:', jsonStr, parseError);
+					}
 				}
-				
-				// Determine event type from data content
-				const eventType = data.architecture ? 'skeleton' : 
-				                 data.itinerary ? 'complete' : 
-				                 data.heartbeat ? 'heartbeat' :
-				                 data.stage === 'error' ? 'error' :
-				                 'progress';
-				
-				await handleStreamEvent({
-					type: eventType,
-					...data
-				}, callbacks, skeleton);
-				
-				// Store skeleton when received
-				if (data.architecture) {
-					skeleton = data;
-				}
-				
-				// Clean up on completion or error
-				if (data.stage === 'complete' || data.stage === 'error') {
-					clearTimeout(handshakeTimeout);
-					clearTimeout(generationTimeout);
-					clearInterval(heartbeatMonitor);
-					eventSource.close();
-					cleanupConnection(connectionId);
-				}
-				
-			} catch (parseError) {
-				console.warn('Failed to parse stream event:', event.data, parseError);
 			}
-		};
-		
-		eventSource.onerror = (error) => {
-			console.error('EventSource error:', error);
-			clearTimeout(handshakeTimeout);
-			clearTimeout(generationTimeout);
-			clearInterval(heartbeatMonitor);
-			
-			// Provide graceful degradation if skeleton available
+		} catch (streamError) {
+			console.warn('📡 Stream reading error:', (streamError as Error).message);
+			// Handle stream reading errors here
 			if (skeleton) {
-				callbacks.onUpdate({
-					stage: 'error',
-					message: 'Connection interrupted, but your trip structure is preserved',
-					progress: 15,
-					error: 'Stream connection failed',
-					skeleton,
-					canRetry: true
-				});
-			} else if (!hasReceivedFirstEvent) {
-				// No event received yet - auto-fallback to two-call pattern
-				console.log('🔄 Connection failed during handshake, falling back to two-call pattern');
-				fallbackToTwoCallPattern(sanitizedPayload, callbacks, signal);
-				return;
+				callbacks.onError('Connection interrupted during generation', skeleton);
 			} else {
 				callbacks.onError('Stream connection failed', skeleton);
 			}
-			
 			cleanupConnection(connectionId);
-		};
-		
-		// Cleanup on page unload
-		const cleanup = () => {
-			eventSource.close();
-			cleanupConnection(connectionId);
-		};
-		
-		window.addEventListener('beforeunload', cleanup);
-		if (signal) {
-			signal.addEventListener('abort', cleanup);
+			return;
 		}
 		
-		// Return promise that resolves when stream completes
-		return new Promise<void>((resolve, reject) => {
-			eventSource.addEventListener('message', (event) => {
-				const data = JSON.parse(event.data);
-				if (data.stage === 'complete') {
-					resolve();
-				} else if (data.stage === 'error') {
-					reject(new Error(data.message || 'Generation failed'));
-				}
+		// Stream completed normally - end-of-stream fallback
+		console.log('📡 Stream completed normally without explicit complete event');
+		
+		// CRITICAL FIX: Don't run fallback if we already completed successfully
+		if (hasCompleted) {
+			console.log('✅ Stream already completed successfully, skipping fallback');
+			return;
+		}
+		
+		if (skeleton) {
+			console.log('🔄 End-of-stream fallback: Using skeleton to fetch complete itinerary');
+			// Show securing message for better UX
+			callbacks.onUpdate({
+				stage: 'generating',
+				message: 'Securing your itinerary from backup...',
+				progress: 90,
+				skeleton
 			});
 			
-			eventSource.addEventListener('error', () => {
-				reject(new Error('Stream connection failed'));
+			// FIXED: Send combined payload (original request + skeleton)
+			const combinedPayload = {
+				...sanitizedPayload, // All original request fields
+				skeleton: skeleton  // Add skeleton data
+			};
+			const fallbackResponse = await fetch(`${API_BASE}/itinerary_from_skeleton`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(combinedPayload)
 			});
-		});
+			
+			if (fallbackResponse.ok) {
+				const itinerary = await fallbackResponse.json();
+				callbacks.onUpdate({
+					stage: 'complete',
+					message: 'Your adventure is ready!',
+					progress: 100,
+					itinerary
+				});
+				callbacks.onComplete(itinerary);
+			} else {
+				callbacks.onError('Failed to complete itinerary from skeleton', skeleton);
+			}
+		} else {
+			console.warn('📡 Stream ended without complete event or skeleton - offering retry');
+			callbacks.onError('Connection lost during generation. Please try again.', skeleton);
+		}
 		
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : 'Generation failed';
-		callbacks.onError(errorMessage, skeleton);
-		throw error;
+		cleanupConnection(connectionId);
+		
+} catch (streamError) {
+		console.warn('📡 Stream interrupted:', (streamError as Error).message);
+		
+		// If we have skeleton and connection info, offer graceful degradation
+		if (skeleton) {
+			console.log('🔄 Stream interrupted, but skeleton available. Offering fallback...');
+			callbacks.onUpdate({
+				stage: 'error',
+				message: 'Connection interrupted, but your trip structure is preserved',
+				progress: 15,
+				error: 'Stream connection failed',
+				skeleton,
+				canRetry: true
+			});
+		} else {
+			callbacks.onError('Stream connection failed', skeleton);
+		}
+		
+		cleanupConnection(connectionId);
 	} finally {
+		clearTimeout(handshakeTimeout);
+		clearTimeout(progressiveTimeout1);
+		clearTimeout(progressiveTimeout2);
+		clearTimeout(generationTimeout);
+		clearInterval(heartbeatMonitor);
 		isGenerating = false;
 	}
 }
@@ -938,8 +1081,9 @@ export async function generateItineraryStream(
 async function handleStreamEvent(
 	data: any, 
 	callbacks: StreamingCallbacks, 
-	currentSkeleton?: SkeletonPreview
-) {
+	currentSkeleton?: SkeletonPreview,
+	onComplete?: () => void
+): Promise<boolean> { // Returns true if should exit stream
 	const eventType = data.type || data.stage || 'unknown';
 	
 	switch (eventType) {
@@ -949,7 +1093,7 @@ async function handleStreamEvent(
 			callbacks.onUpdate({
 				stage: 'analyzing', 
 				message: data.message || `Using ${data.path} generation path`,
-				progress: 5,
+				progress: 5, // Consistent 5% for routing
 				// Store path info for UI layout decisions
 				...(data.path && { generationPath: data.path })
 			});
@@ -958,10 +1102,12 @@ async function handleStreamEvent(
 		case 'progress':
 		case 'planning':
 		case 'analyzing':
+			// Improved progress mapping: 5-15% for analysis phase
+			const analysisProgress = data.progress ? Math.max(5, Math.min(15, data.progress)) : 10;
 			callbacks.onUpdate({
 				stage: 'analyzing',
-				message: data.message || 'Processing your trip...',
-				progress: Math.max(0, Math.min(100, data.progress || 0)),
+				message: data.message || 'Processing your trip requirements...',
+				progress: analysisProgress,
 				skeleton: currentSkeleton
 			});
 			break;
@@ -969,58 +1115,91 @@ async function handleStreamEvent(
 		case 'heartbeat':
 			// Backend sending keep-alive (every 35s during Path B)
 			if (data.heartbeat) {
+				missedHeartbeats = 0; // Reset counter on heartbeat
+				
+				// Progressive heartbeat messages with increasing progress
+				const heartbeatIndex = Math.min(3, Math.floor((data.progress || 50) / 20));
 				const heartbeatMessages = [
-					'Still working on your perfect itinerary...',
+					'Building your perfect itinerary...',
 					'Finding the best activities for you...',
 					'Crafting detailed recommendations...',
 					'Almost there, adding finishing touches...'
 				];
-				const randomMessage = heartbeatMessages[Math.floor(Math.random() * heartbeatMessages.length)];
+				
+				// Improved progress: gradual increase 25% → 85%
+				const heartbeatProgress = Math.max(25, Math.min(85, data.progress || (25 + heartbeatIndex * 15)));
 				
 				callbacks.onUpdate({
 					stage: 'generating',
-					message: data.message || randomMessage,
-					progress: Math.max(45, Math.min(85, data.progress || 65)), // Gradual increase 45% → 85%
+					message: data.message || heartbeatMessages[heartbeatIndex],
+					progress: heartbeatProgress,
 					skeleton: currentSkeleton
 				});
+			} else {
+				missedHeartbeats++;
+				if (missedHeartbeats >= 2) {
+					console.warn('⚠️ Multiple heartbeats missed - connection may be unstable');
+				}
 			}
 			break;
 
 		case 'skeleton':
+			console.log('🏗️ ENTERING SKELETON CASE HANDLER');
+			console.log('📊 Skeleton event data:', JSON.stringify(data, null, 2));
+			console.log('🛤️ CRITICAL DEBUG - generationPath analysis:', {
+				dataPath: data.path,
+				currentPathVariable: typeof currentPath !== 'undefined' ? currentPath : 'UNDEFINED',
+				rawPathUsed: data.path || (typeof currentPath !== 'undefined' ? currentPath : 'ai_strategic')
+			});
+			// Support both data shapes and add guards (supports both shapes)
+			const raw = data.skeleton ?? data;
+			console.log('📋 Raw skeleton after extraction:', raw);
 			const skeleton = {
-				architecture: data.architecture,
-				timeline: data.timeline,
-				unique_bases: data.unique_bases
+				architecture: raw.architecture,
+				timeline: Array.isArray(raw.timeline) ? raw.timeline : [],
+				unique_bases: Array.isArray(raw.unique_bases) ? raw.unique_bases : [],
+				trip_structure: raw.trip_structure // ✅ Include the trip_structure with base_allocation
 			};
 			const quality = data.quality;
 			
-			// Path detection for optimal UX
-			const isPathC = data.tokens_saved || data.generation_method === 'deterministic';
-			const isSimpleCity = skeleton.architecture?.pattern === 'single_base' && 
-			                   skeleton.unique_bases?.length === 1 && 
-			                   skeleton.timeline?.length <= 5;
+			// IMPROVED: Use backend's path field as source of truth
+			// Fix: Handle both "strategic_ai" and "ai_strategic" values from backend
+			// Fix: Handle case where currentPath might be undefined
+			const rawPath = data.path || (typeof currentPath !== 'undefined' ? currentPath : 'ai_strategic');
+			const generationPath = rawPath === 'strategic_ai' ? 'ai_strategic' : rawPath;
+			const isPathC = generationPath === 'deterministic';
 			
-			if (isPathC && isSimpleCity) {
+			console.log('🔧 Path normalization:', {
+				rawPath,
+				normalizedPath: generationPath,
+				isPathC,
+				willTriggerPathB: !isPathC,
+				aboutToCall: !isPathC ? 'callbacks.onUpdate (Path B)' : 'callbacks.onUpdate (Path C)'
+			});
+			
+			if (isPathC) {
 				// Path C: Anticipation Panel → Direct to full itinerary
 				callbacks.onUpdate({
 					stage: 'anticipation',
 					message: 'Crafting your perfect city adventure...',
-					progress: 25,
+					progress: 20, // Consistent 20% for skeleton milestone
 					// Include minimal "trip at a glance" data
 					tripGlance: {
 						days: skeleton.timeline?.length || 3,
 						location: skeleton.unique_bases?.[0] || 'Your destination',
-						pattern: 'City Explorer'
+						pattern: skeleton.architecture?.pattern === 'single_base' ? 'City Explorer' : 'Multi-Stop'
 					}
 				});
 			} else {
 				// Path B: Full Skeleton Preview (2-3s)
+				console.log('🚀 API CALLING callbacks.onUpdate with skeleton data');
 				callbacks.onUpdate({
 					stage: 'skeleton_ready',
 					message: 'Trip structure complete! Drafting your daily adventures...',
-					progress: 15,
+					progress: 20, // Consistent 20% for skeleton milestone
 					skeleton,
 					quality,
+					generationPath,
 					// Enhanced skeleton data for rich preview
 					skeletonEnhanced: {
 						patternBadge: skeleton.architecture?.pattern === 'single_base' ? 'Single-Base' :
@@ -1041,16 +1220,21 @@ async function handleStreamEvent(
 		case 'logistics':
 		case 'finalizing':
 		case 'progress_update':
+			// Improved progress mapping: 20-90% for generation phase
+			const generatingProgress = data.progress ? 
+				Math.max(20, Math.min(90, data.progress)) : 
+				45; // Default to 45% if no progress provided
+				
 			callbacks.onUpdate({
 				stage: 'generating',
 				message: data.message || 'Building your perfect itinerary...',
-				progress: Math.max(15, Math.min(95, data.progress || 50)),
+				progress: generatingProgress,
 				skeleton: currentSkeleton
 			});
 			break;
 
 		case 'complete':
-			const itinerary = data.itinerary || data.result;
+			const itinerary = data.itinerary || data.result || data; // FIXED: Also try the whole data object
 			if (itinerary) {
 				callbacks.onUpdate({
 					stage: 'complete',
@@ -1059,22 +1243,48 @@ async function handleStreamEvent(
 					itinerary
 				});
 				callbacks.onComplete(itinerary);
+				
+				// CRITICAL FIX: Clean up and exit to prevent fallback
+				if (onComplete) {
+					onComplete();
+				}
+				return true; // Exit stream processing
 			} else {
-				console.warn('Complete event received but no itinerary data found');
+				console.warn('Complete event received but no itinerary data found:', data);
 			}
 			break;
 
 		case 'error':
-			const errorMessage = data.message || data.error || 'Generation failed. Please try again.';
+			const errorMessage = data.message || data.error || 'Generation failed';
+			
+			// IMPROVED: Smart error recovery suggestions
+			let smartSuggestion = 'Please try again.';
+			let canRetry = data.recoverable !== false;
+			
+			if (errorMessage.toLowerCase().includes('network') || errorMessage.toLowerCase().includes('connection')) {
+				if (currentSkeleton) {
+					smartSuggestion = 'Continue from your trip structure?';
+				} else {
+					smartSuggestion = 'Check your connection and try again.';
+				}
+			} else if (errorMessage.toLowerCase().includes('timeout')) {
+				smartSuggestion = 'Switch to faster generation method?';
+			} else if (errorMessage.toLowerCase().includes('server') || errorMessage.toLowerCase().includes('500')) {
+				smartSuggestion = 'Try adjusting your destination or dates.';
+			} else if (errorMessage.toLowerCase().includes('rate limit')) {
+				canRetry = false;
+				smartSuggestion = 'Please wait before trying again.';
+			}
+			
 			callbacks.onUpdate({
 				stage: 'error',
-				message: errorMessage,
+				message: `${errorMessage}. ${smartSuggestion}`,
 				progress: 0,
 				error: errorMessage,
-				canRetry: data.recoverable !== false,
+				canRetry,
 				skeleton: currentSkeleton
 			});
-			callbacks.onError(errorMessage, currentSkeleton);
+			callbacks.onError(`${errorMessage}. ${smartSuggestion}`, currentSkeleton);
 			break;
 
 		default:
@@ -1088,7 +1298,10 @@ async function handleStreamEvent(
 					skeleton: currentSkeleton
 				});
 			}
+			break;
 	}
+	
+	return false; // Continue processing unless complete
 }
 
 // === LEGACY SKELETON PREVIEW API ===
@@ -1188,23 +1401,29 @@ export async function generateItineraryFromSkeleton(
 		skeleton
 	};
 	
-	// Create job with NEW endpoint
-	const createResponse = await withTimeout(
-		createJobWithRetry(`${API_BASE}/itinerary_from_skeleton`, combinedPayload, signal),
+	// FIXED: Direct synchronous response (no job polling)
+	const response = await withTimeout(
+		fetch(`${API_BASE}/itinerary_from_skeleton`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'application/json'
+			},
+			body: JSON.stringify(combinedPayload),
+			signal
+		}),
 		15000,
-		'create itinerary from skeleton job'
+		'generate itinerary from skeleton'
 	);
 
-	if (!createResponse.ok) {
-		const text = await createResponse.text().catch(() => '');
-		throw new Error(`Itinerary generation failed (${createResponse.status}): ${text}`);
+	if (!response.ok) {
+		const text = await response.text().catch(() => '');
+		throw new Error(`Itinerary generation failed (${response.status}): ${text}`);
 	}
 
-	const createJson = (await createResponse.json()) as JobEnvelope;
-	const jobId = createJson.job_id || createJson.id;
-	if (!jobId) throw new Error('Itinerary job create succeeded but no job_id was returned');
-
-	return waitForJob(jobId, onStatus, signal);
+	// Return itinerary directly (no job polling)
+	const itinerary = await response.json();
+	return itinerary as ItineraryResponse;
 }
 
 /**
