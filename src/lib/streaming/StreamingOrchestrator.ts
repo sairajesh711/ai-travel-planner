@@ -2,6 +2,7 @@
 import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 import { StreamingClient } from './StreamingClient';
 import type { StreamingState } from '$lib/api';
+import { debugLog } from '$lib/utils/logger';
 
 export interface StreamingOrchestratorConfig {
 	smoothing?: boolean;
@@ -36,6 +37,7 @@ export class StreamingOrchestrator {
 	private smoothTimer: ReturnType<typeof setInterval> | null = null;
 	private hasCompleted = false;
 	private lastRealState: StreamingState | null = null; // Store real state to preserve skeleton data
+	private lastSkeleton: any = null; // Track skeleton for data preservation
 
 	constructor(
 		private config: StreamingOrchestratorConfig = {},
@@ -58,7 +60,7 @@ export class StreamingOrchestrator {
 	}
 
 	async generate(request: ItineraryRequest): Promise<void> {
-		console.log('🎼 StreamingOrchestrator.generate called with request:', request);
+		debugLog.streaming('🎼 StreamingOrchestrator.generate called with request:', request);
 		
 		// Reset state
 		this.reset();
@@ -76,7 +78,7 @@ export class StreamingOrchestrator {
 			} else if (context.phase === 'error') {
 				this.handleError(context.error || 'Generation failed', context.skeleton);
 			} else if (context.phase === 'streaming' && context.streamingState) {
-				console.log('🎼 StreamingOrchestrator.handleUpdate called with:', context.streamingState);
+				debugLog.streaming('🎼 StreamingOrchestrator.handleUpdate called with:', context.streamingState);
 				this.handleUpdate(context.streamingState);
 			}
 		});
@@ -92,7 +94,7 @@ export class StreamingOrchestrator {
 		// CRITICAL FIX: Sequence and progress guards to prevent UI jumps
 		if (this.config.sequenceValidation && state.sequence !== undefined) {
 			if (state.sequence <= this.lastSequence) {
-				console.log(`⚠️ Ignoring old/duplicate sequence: ${state.sequence} (last: ${this.lastSequence})`);
+				debugLog.streaming(`⚠️ Ignoring old/duplicate sequence: ${state.sequence} (last: ${this.lastSequence})`);
 				return;
 			}
 			this.lastSequence = state.sequence;
@@ -121,10 +123,15 @@ export class StreamingOrchestrator {
 			this.stopSmoothing();
 		}
 
-		console.log('🔄 Stream update:', guardedState.stage, guardedProgress + '%', state.sequence ? `seq:${state.sequence}` : '');
+		debugLog.streaming('🔄 Stream update:', guardedState.stage, guardedProgress + '%', state.sequence ? `seq:${state.sequence}` : '');
 		
 		// Store real state to preserve skeleton data for synthetic updates
 		this.lastRealState = guardedState;
+		
+		// CRITICAL: Capture skeleton data when available for later use
+		if (guardedState.skeleton && guardedState.skeleton.unique_bases) {
+			this.lastSkeleton = guardedState.skeleton;
+		}
 		
 		// Trigger progress hooks
 		this.triggerProgressHooks(guardedProgress, guardedState.stage);
@@ -136,18 +143,29 @@ export class StreamingOrchestrator {
 		this.hasCompleted = true;
 		this.stopSmoothing();
 		
+		// CRITICAL: Preserve skeleton unique_bases if missing in final result
+		let enhancedResult = result;
+		if ((!result.unique_bases || result.unique_bases.length === 0) && this.lastSkeleton?.unique_bases?.length > 0) {
+			enhancedResult = {
+				...result,
+				unique_bases: this.lastSkeleton.unique_bases,
+				trip_architecture: result.trip_architecture || this.lastSkeleton.architecture
+			};
+			debugLog.streaming('✅ Enhanced result with skeleton unique_bases:', this.lastSkeleton.unique_bases);
+		}
+		
 		// CRITICAL FIX: Don't change generationState - keep it 'streaming' so completion UI renders
 		// Create completion state and let UI render inline completion
 		const completionState: StreamingState = {
 			stage: 'complete',
 			message: 'Your adventure is ready!',
 			progress: 100,
-			itinerary: result
+			itinerary: enhancedResult
 		};
 
-		console.log('✅ Streaming complete - showing inline completion:', result);
+		debugLog.streaming('✅ Streaming complete - showing inline completion:', enhancedResult);
 		this.handlers.onStateChange(completionState);
-		this.handlers.onComplete(result);
+		this.handlers.onComplete(enhancedResult);
 	}
 
 	private handleError(error: string, skeleton?: any) {
@@ -205,7 +223,7 @@ export class StreamingOrchestrator {
 					})
 				};
 				
-				console.log('🔄 Synthetic update (preserving skeleton):', syntheticState.stage, 'skeleton:', !!syntheticState.skeleton);
+				debugLog.streaming('🔄 Synthetic update (preserving skeleton):', syntheticState.stage, 'skeleton:', !!syntheticState.skeleton);
 				this.handlers.onStateChange(syntheticState);
 			}
 		}, this.config.smoothingIntervalMs);

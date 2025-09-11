@@ -8,6 +8,9 @@
 	// Services
 	import { FormController } from '$lib/services/FormController';
 	
+	// Utils
+	import { debugLog } from '$lib/utils/logger';
+	
 	// Legacy imports for fallback
 	import { postItinerary, type JobState } from '$lib/api';
 	import { itinerary } from '$lib/stores';
@@ -22,12 +25,8 @@
 	let currentStream: any = null; // StreamingState from orchestrator
 	let formController = new FormController();
 	
-	// Debug reactive statement
-	$: if (mode === 'streaming') {
-		console.log('🎯 STREAMING MODE - Request:', !!currentRequest);
-		console.log('🎯 STREAMING MODE - overlayMode:', FeatureFlags.overlayMode);
-		console.log('🎯 STREAMING MODE - Should mount StreamingContainer:', mode === 'streaming' && currentRequest);
-	}
+	// Streaming mode validation
+	$: streamingReady = mode === 'streaming' && currentRequest;
 	
 	// Legacy fallback state
 	let loading = false;
@@ -39,23 +38,23 @@
 
 	// Clean form submission handler
 	async function handleFormSubmit(e: CustomEvent<Partial<ItineraryRequest>>) {
-		console.log('📝 Form submitted with data:', e.detail);
-		console.log('🏁 FeatureFlags.hybridUI:', FeatureFlags.hybridUI);
-		console.log('🎭 FeatureFlags.overlayMode:', FeatureFlags.overlayMode);
+		debugLog.generation('Form submitted:', e.detail);
+		debugLog.ui('HybridUI enabled:', FeatureFlags.hybridUI);
+		debugLog.ui('OverlayMode enabled:', FeatureFlags.overlayMode);
 		const payload = e.detail as ItineraryRequest;
 
 		if (FeatureFlags.hybridUI) {
-			console.log('✅ Using hybrid UI architecture');
+			debugLog.ui('Using hybrid UI architecture');
 			// New architecture - use StreamingContainer
 			try {
 				currentRequest = payload;
-				console.log('📦 Setting currentRequest:', currentRequest);
+				debugLog.generation('Setting currentRequest:', currentRequest);
 				mode = 'streaming';
-				console.log('🎯 Mode set to streaming');
+				debugLog.ui('Mode set to streaming');
 				
 				// Initialize artwork for overlay mode
 				if (FeatureFlags.overlayMode) {
-					console.log('🎨 Initializing overlay mode artwork');
+					debugLog.ui('Initializing overlay mode artwork');
 					// Start with maximum blur/dim for smooth reveal
 					applyArtworkState({
 						blur: 6,
@@ -65,17 +64,17 @@
 					});
 				}
 				
-				console.log('🚀 Starting streaming generation with new architecture');
-				console.log('🔍 Template check - mode:', mode, 'currentRequest:', !!currentRequest);
+				debugLog.ui('🚀 Starting streaming generation with new architecture');
+				debugLog.ui('🔍 Template check - mode:', mode, 'currentRequest:', !!currentRequest);
 			} catch (err) {
-				console.error('❌ Failed to start streaming generation:', err);
+				debugLog.error('❌ Failed to start streaming generation:', err);
 				mode = 'form';
 				resetArtwork();
 				alert('Failed to start generation. Please try again.');
 			}
 		} else {
 			// Legacy flow fallback
-			console.log('🔄 Using legacy job-based flow');
+			debugLog.ui('🔄 Using legacy job-based flow');
 			loading = true;
 			backendState = 'queued';
 			try {
@@ -83,7 +82,7 @@
 				itinerary.set(result);
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			} catch (err) {
-				console.error(err);
+				debugLog.error(err);
 				backendState = 'error';
 				loading = false;
 			}
@@ -93,14 +92,14 @@
 
 	// Handle streaming error
 	function handleStreamingError(event: CustomEvent<{ error: string; skeleton?: any }>) {
-		console.error('❌ Generation failed:', event.detail);
+		debugLog.error('❌ Generation failed:', event.detail);
 		// StreamingContainer handles error states internally
 		// We could add global error handling here if needed
 	}
 
 	// Handle retry request from StreamingContainer
 	function handleStreamingRetry() {
-		console.log('🔄 Retrying generation');
+		debugLog.ui('🔄 Retrying generation');
 		mode = 'form';
 		currentRequest = null;
 	}
@@ -135,11 +134,11 @@
 	// Enhanced streaming handlers with overlay mode
 	function handleStreamingStateChange(state: any) {
 		currentStream = state;
-		console.log('🔄 Streaming state update:', state);
+		debugLog.ui('🔄 Streaming state update:', state);
 	}
 
 	function handleStreamingComplete(event: CustomEvent<ItineraryResponse>) {
-		console.log('✅ Generation completed:', event.detail);
+		debugLog.ui('✅ Generation completed:', event.detail);
 		
 		if (FeatureFlags.overlayMode) {
 			// Reset artwork to crisp state
@@ -159,7 +158,7 @@
 	}
 
 	function handleOverlayRetry() {
-		console.log('🔄 Retrying from overlay');
+		debugLog.ui('🔄 Retrying from overlay');
 		mode = 'form';
 		currentRequest = null;
 		currentStream = null;
@@ -167,7 +166,7 @@
 	}
 
 	function handleOverlayCancel() {
-		console.log('❌ Canceling from overlay');
+		debugLog.ui('❌ Canceling from overlay');
 		mode = 'form';
 		currentRequest = null;
 		currentStream = null;
@@ -175,7 +174,7 @@
 	}
 
 	function handleOverlayUseSkeleton(event: CustomEvent<any>) {
-		console.log('📖 Using skeleton version:', event.detail);
+		debugLog.ui('📖 Using skeleton version:', event.detail);
 		// Convert skeleton to minimal itinerary and navigate
 		// This would implement the graceful error recovery
 		goto('/itinerary');
@@ -203,7 +202,7 @@
 	
 	// Debug helpers for template
 	function debugLog(message: string) {
-		console.log(message);
+		debugLog.ui(message);
 		return true;
 	}
 </script>

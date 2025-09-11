@@ -8,7 +8,7 @@
 	import MapView from '$lib/components/MapView.svelte';
 	import DisclaimerBanner from '$lib/components/DisclaimerBanner.svelte';
 	import TripArchitectureDisplay from '$lib/components/TripArchitectureDisplay.svelte';
-	import TripGlance from '$lib/components/TripGlance.svelte';
+	import TripOverview from '$lib/components/TripOverview.svelte';
 	import { ui, itinerary } from '$lib/stores';
 	import type { ItineraryResponse } from '$lib/types';
 
@@ -18,7 +18,6 @@
 	let lastMode = $ui.mode;
 	let showDisclaimer = true;
 	let focusMode = false;
-	let tripGlanceCollapsed = false;
 
 	// Subscribe to store changes
 	$: currentItinerary = $itinerary;
@@ -175,8 +174,8 @@
 					</div>
 				</div>
 
-				<!-- Trip at a Glance -->
-				<TripGlance itinerary={currentItinerary} bind:collapsed={tripGlanceCollapsed} />
+				<!-- Trip Overview -->
+				<TripOverview itinerary={currentItinerary} />
 
 				<div id="main-content" role="tabpanel" aria-labelledby="view-toggle" class:focus-mode={focusMode}>
 					{#if $ui.mode === 'timeline'}

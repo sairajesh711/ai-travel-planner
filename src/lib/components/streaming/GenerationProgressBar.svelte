@@ -20,6 +20,7 @@
 		if (progress < 40) return '🗺️ Mapping out the best route...';
 		if (progress < 60) return '✨ Finding hidden gems...';
 		if (progress < 80) return '🎨 Crafting your detailed plans...';
+		if (progress >= 88) return '🎉 Almost finished! Final touches being added...';
 		return '🎉 Putting on the finishing touches...';
 	}
 
