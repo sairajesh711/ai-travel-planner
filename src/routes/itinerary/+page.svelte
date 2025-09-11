@@ -182,7 +182,7 @@
 						<!-- Timeline View -->
 						<div class="space-y-8" in:fade={{ duration: 200 }}>
 							{#each currentItinerary.daily_plan as day, i (day.day_index)}
-								<DailyPlan bind:this={dayComponents[i]} {day} {focusMode} />
+								<DailyPlan bind:this={dayComponents[i]} {day} {focusMode} totalDays={currentItinerary.daily_plan.length} />
 							{/each}
 						</div>
 					{:else}

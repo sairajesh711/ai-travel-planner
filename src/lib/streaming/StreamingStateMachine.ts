@@ -1,5 +1,5 @@
 // State Machine for Streaming Generation
-import type { StreamingState } from '$lib/types';
+import type { StreamingState } from '$lib/api';
 
 export type GenerationPhase = 'idle' | 'streaming' | 'completed' | 'error';
 

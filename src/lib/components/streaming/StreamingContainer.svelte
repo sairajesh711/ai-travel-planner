@@ -84,7 +84,8 @@
 			await orchestrator.generate(request);
 		} catch (error) {
 			console.error('StreamingContainer generation failed:', error);
-			dispatch('error', { error: error?.message || 'Generation failed' });
+			const errorMessage = error instanceof Error ? error.message : 'Generation failed';
+			dispatch('error', { error: errorMessage });
 			isGenerating = false;
 		}
 	}
@@ -243,7 +244,7 @@
 
 			{:else if currentStream.stage === 'anticipation'}
 				<!-- Anticipation State -->
-				<Anticipation />
+				<Anticipation onComplete={() => {}} />
 
 			{:else if currentStream.stage === 'skeleton_ready' && currentStream.skeleton}
 				<!-- Skeleton Preview State -->
@@ -259,7 +260,6 @@
 						visible={true} 
 						backendState="running" 
 						totalMs={180000}
-						hideProgressText={true}
 					/>
 				</div>
 			{/if}
@@ -279,7 +279,6 @@
 				visible={true} 
 				backendState="queued" 
 				totalMs={10000}
-				hideProgressText={false}
 			/>
 		</div>
 		{/if}

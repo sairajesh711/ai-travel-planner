@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { StreamingState } from '$lib/types';
+	import type { StreamingState } from '$lib/api';
 
 	export let streamingState: StreamingState;
 	export let showStepper = false;

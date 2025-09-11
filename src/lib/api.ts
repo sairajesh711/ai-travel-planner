@@ -716,11 +716,12 @@ export async function generateItineraryStream(
 	let hasCompleted = false; // CRITICAL FIX: Prevent end-of-stream fallback after completion
 	
 	// FIXED: Declare timeout and monitor variables in proper scope
-	let handshakeTimeout: NodeJS.Timeout;
-	let progressiveTimeout1: NodeJS.Timeout;
-	let progressiveTimeout2: NodeJS.Timeout;
-	let generationTimeout: NodeJS.Timeout;
-	let heartbeatMonitor: NodeJS.Timeout;
+	let handshakeTimeout: NodeJS.Timeout | undefined;
+	let progressiveTimeout1: NodeJS.Timeout | undefined;
+	let progressiveTimeout2: NodeJS.Timeout | undefined;
+	let generationTimeout: NodeJS.Timeout | undefined;
+	let heartbeatMonitor: NodeJS.Timeout | undefined;
+	let missedHeartbeats = { count: 0 };
 	
 	// Prevent multiple concurrent streams
 	if (Array.from(activeConnections.values()).some(conn => conn.isActive)) {
@@ -841,7 +842,6 @@ export async function generateItineraryStream(
 		let buffer = '';
 		let chunkCount = 0;
 		let lastSequence = 0;
-		let missedHeartbeats = 0;
 
 		try {
 			while (true) {
@@ -926,7 +926,7 @@ export async function generateItineraryStream(
 							clearTimeout(handshakeTimeout);
 							clearTimeout(progressiveTimeout1);
 							clearTimeout(progressiveTimeout2);
-							missedHeartbeats = 0; // Reset heartbeat counter
+							missedHeartbeats.count = 0; // Reset heartbeat counter
 						}
 						
 						// Track job_id for correlation and debugging
@@ -965,14 +965,14 @@ export async function generateItineraryStream(
 						}, callbacks, skeleton, () => {
 							// Completion cleanup function
 							hasCompleted = true;
-							clearTimeout(handshakeTimeout);
-							clearTimeout(progressiveTimeout1);
-							clearTimeout(progressiveTimeout2);
-							clearTimeout(generationTimeout);
-							clearInterval(heartbeatMonitor);
+							if (handshakeTimeout) clearTimeout(handshakeTimeout);
+							if (progressiveTimeout1) clearTimeout(progressiveTimeout1);
+							if (progressiveTimeout2) clearTimeout(progressiveTimeout2);
+							if (generationTimeout) clearTimeout(generationTimeout);
+							if (heartbeatMonitor) clearInterval(heartbeatMonitor);
 							reader.releaseLock();
 							cleanupConnection(connectionId);
-						});
+						}, currentPath, missedHeartbeats);
 						
 						// If complete event processed, exit immediately
 						if (shouldExit) {
@@ -1065,11 +1065,11 @@ export async function generateItineraryStream(
 		
 		cleanupConnection(connectionId);
 	} finally {
-		clearTimeout(handshakeTimeout);
-		clearTimeout(progressiveTimeout1);
-		clearTimeout(progressiveTimeout2);
-		clearTimeout(generationTimeout);
-		clearInterval(heartbeatMonitor);
+		if (handshakeTimeout) clearTimeout(handshakeTimeout);
+		if (progressiveTimeout1) clearTimeout(progressiveTimeout1);
+		if (progressiveTimeout2) clearTimeout(progressiveTimeout2);
+		if (generationTimeout) clearTimeout(generationTimeout);
+		if (heartbeatMonitor) clearInterval(heartbeatMonitor);
 		isGenerating = false;
 	}
 }
@@ -1082,7 +1082,9 @@ async function handleStreamEvent(
 	data: any, 
 	callbacks: StreamingCallbacks, 
 	currentSkeleton?: SkeletonPreview,
-	onComplete?: () => void
+	onComplete?: () => void,
+	currentPath?: 'deterministic' | 'ai_strategic',
+	missedHeartbeats?: { count: number }
 ): Promise<boolean> { // Returns true if should exit stream
 	const eventType = data.type || data.stage || 'unknown';
 	
@@ -1115,7 +1117,7 @@ async function handleStreamEvent(
 		case 'heartbeat':
 			// Backend sending keep-alive (every 35s during Path B)
 			if (data.heartbeat) {
-				missedHeartbeats = 0; // Reset counter on heartbeat
+				if (missedHeartbeats) missedHeartbeats.count = 0; // Reset counter on heartbeat
 				
 				// Progressive heartbeat messages with increasing progress
 				const heartbeatIndex = Math.min(3, Math.floor((data.progress || 50) / 20));
@@ -1136,9 +1138,11 @@ async function handleStreamEvent(
 					skeleton: currentSkeleton
 				});
 			} else {
-				missedHeartbeats++;
-				if (missedHeartbeats >= 2) {
-					console.warn('⚠️ Multiple heartbeats missed - connection may be unstable');
+				if (missedHeartbeats) {
+					missedHeartbeats.count++;
+					if (missedHeartbeats.count >= 2) {
+						console.warn('⚠️ Multiple heartbeats missed - connection may be unstable');
+					}
 				}
 			}
 			break;

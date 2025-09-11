@@ -253,6 +253,6 @@ export const revealPresets = {
 };
 
 // Type exports for use in components
-export type { RevealOptions };
+// RevealOptions is already exported as an interface above
 export type RevealDirection = 'up' | 'down' | 'left' | 'right' | 'scale';
 export type RevealPreset = keyof typeof revealPresets;

@@ -201,7 +201,7 @@
 	}
 	
 	// Debug helpers for template
-	function debugLog(message: string) {
+	function logDebugMessage(message: string) {
 		debugLog.ui(message);
 		return true;
 	}

@@ -10,6 +10,8 @@
 	import { ANIMATIONS, TYPOGRAPHY } from '$lib/utils/constants';
 
 	export let day: DayPlan;
+	export let focusMode: boolean = false;
+	export let totalDays: number = 5;
 
 	let dayElement: HTMLElement;
 	let showBudgetDetails = false; // Opt-in budget display
@@ -135,7 +137,7 @@
 	</div>
 
 	<!-- Chapter Conclusion -->
-	{#if day.day_index < (day.total_days || 5)}
+	{#if day.day_index < totalDays}
 		<div class="day-conclusion">
 			<div class="conclusion-line"></div>
 			<div class="conclusion-text">End of Day {day.day_index}</div>
