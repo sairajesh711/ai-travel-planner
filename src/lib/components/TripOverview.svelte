@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { ItineraryResponse } from '../types';
+	import { MAJOR_FRENCH_CITIES, FRENCH_CITIES, findCityInText } from '$lib/utils/city-patterns';
 	// Simple date formatting without external dependencies
 
 	export let itinerary: ItineraryResponse;
@@ -81,9 +82,7 @@
 					}
 					if (activity.place?.name) {
 						// Look for city patterns in place names
-						const placeName = activity.place.name;
-						const cityPatterns = ['Paris', 'Lyon', 'Nice', 'Marseille', 'Cannes', 'Monaco'];
-						const foundCity = cityPatterns.find(city => placeName.includes(city));
+						const foundCity = findCityInText(activity.place.name, MAJOR_FRENCH_CITIES);
 						if (foundCity) {
 							baseLocation = foundCity;
 							break;
@@ -96,8 +95,7 @@
 			if (!baseLocation) {
 				for (const activity of day.activities) {
 					const titleWords = activity.title.split(' ');
-					const cityPatterns = ['Paris', 'Lyon', 'Nice', 'Marseille', 'Cannes', 'Monaco', 'Bordeaux', 'Toulouse', 'Strasbourg'];
-					const foundCity = cityPatterns.find(city => 
+					const foundCity = FRENCH_CITIES.find(city => 
 						titleWords.some(word => word.toLowerCase() === city.toLowerCase())
 					);
 					if (foundCity) {

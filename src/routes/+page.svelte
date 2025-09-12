@@ -19,6 +19,14 @@
 	import { FeatureFlags } from '$lib/utils/feature-flags';
 	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 
+	// Artwork state interface for streaming progress synchronization
+	interface ArtworkState {
+		blur: number;
+		brightness: number;
+		scale: number;
+		transition: string;
+	}
+
 	// Clean state management
 	let mode: 'form' | 'streaming' | 'complete' = 'form';
 	let currentRequest: ItineraryRequest | null = null;
@@ -109,7 +117,7 @@
 	}
 
 	// Artwork synchronization with streaming progress
-	function applyArtworkState(artworkState: any) {
+	function applyArtworkState(artworkState: ArtworkState) {
 		if (typeof document === 'undefined') return; // SSR safety
 		
 		const { blur, brightness, scale, transition } = artworkState;

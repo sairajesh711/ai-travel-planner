@@ -80,16 +80,13 @@
 	}
 
 	onMount(() => {
-		// If no itinerary is available, redirect to home
-		if (!$itinerary) {
-			goto('/');
-			return;
-		}
-
 		// Set default selected day to 1 if not set
 		if ($ui.selectedDay < 1) {
 			ui.update((state) => ({ ...state, selectedDay: 1 }));
 		}
+
+		// No redirect check needed - let the template handle loading states
+		// The {#if currentItinerary} / {:else} blocks will show appropriate content
 	});
 
 	function handleBackHome() {
