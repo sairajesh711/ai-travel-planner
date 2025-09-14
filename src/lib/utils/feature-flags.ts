@@ -6,6 +6,8 @@ export class FeatureFlags {
 		HP_UI_PATTERN_BADGES: false,
 		HP_UI_ALT_BUTTON: false,
 		HP_UI_BUDGET_STRUCT: false,
+		// Enhanced overlay mode with artwork sync
+		HP_OVERLAY_MODE: true, // Enhanced loading overlay with artwork sync
 	};
 
 	static init() {
@@ -64,6 +66,10 @@ export class FeatureFlags {
 
 	static get patternBadges(): boolean {
 		return this.hybridUI && this.isEnabled('HP_UI_PATTERN_BADGES');
+	}
+
+	static get overlayMode(): boolean {
+		return this.hybridUI && this.isEnabled('HP_OVERLAY_MODE');
 	}
 }
 

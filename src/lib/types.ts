@@ -98,6 +98,8 @@ export type DayPlan = {
 	activities: Activity[];
 	notes: string[];
 	budget?: BudgetSummary | null; // Optional structured budget data
+	base_location?: string; // Which city/base you're staying in
+	is_travel_day?: boolean; // Whether this is primarily a travel day
 };
 
 export type Logistics = {
@@ -140,11 +142,12 @@ export type ItineraryResponse = {
 	daily_plan: DayPlan[];
 	logistics?: Logistics | null;
 	trip_architecture?: TripArchitecture | null; // New optional field
+	unique_bases?: string[]; // Cities visited in the trip
 	meta: Meta;
 };
 
 // Strong typing for form values
-export type BudgetLevel = 'shoestring' | 'moderate' | 'luxury';
+export type BudgetLevel = 'shoestring' | 'moderate' | 'comfortable' | 'luxury';
 export type Pace = 'relaxed' | 'balanced' | 'packed';
 export type Transport = 'walk' | 'public_transit' | 'car' | 'train' | 'bike' | 'rideshare';
 
@@ -162,6 +165,44 @@ export interface ItineraryRequest {
 	// NEW
 	home_currency?: string; // e.g., "GBP"
 	max_daily_budget?: number; // in home_currency
+	show_budget_details?: boolean; // Opt-in budget display
 	arrival_city?: string; // Hybrid Powerhouse feature
 	departure_city?: string; // Hybrid Powerhouse feature
+	preferred_pattern?: 'single_base' | 'multi_hub' | 'linear'; // Trip pattern preference
+}
+
+// === SKELETON PREVIEW TYPES ===
+export type HybridJobStatus = 'queued' | 'skeleton_ready' | 'filling' | 'done' | 'error';
+
+
+export interface SkeletonTimeline {
+	day_index: number;
+	date: string;
+	base_location: string;
+	is_travel_day: boolean;
+	travel_from?: string | null;
+	travel_to?: string | null;
+}
+
+export interface SkeletonPreview {
+	architecture: TripArchitecture;
+	timeline: SkeletonTimeline[];
+	unique_bases: string[];
+}
+
+export interface QualityAssessment {
+	score: number;
+	preview_mode: 'full' | 'text' | 'none';
+	strengths: string[];
+	issues: string[];
+}
+
+export interface HybridJobResponse {
+	id: string;
+	status: HybridJobStatus;
+	skeleton?: SkeletonPreview | null;
+	quality?: QualityAssessment | null;
+	result?: ItineraryResponse | null;
+	error?: string | null;
+	updated_at: string;
 }

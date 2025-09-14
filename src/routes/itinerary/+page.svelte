@@ -8,6 +8,7 @@
 	import MapView from '$lib/components/MapView.svelte';
 	import DisclaimerBanner from '$lib/components/DisclaimerBanner.svelte';
 	import TripArchitectureDisplay from '$lib/components/TripArchitectureDisplay.svelte';
+	import TripOverview from '$lib/components/TripOverview.svelte';
 	import { ui, itinerary } from '$lib/stores';
 	import type { ItineraryResponse } from '$lib/types';
 
@@ -16,6 +17,7 @@
 	let dayComponents: DailyPlan[] = [];
 	let lastMode = $ui.mode;
 	let showDisclaimer = true;
+	let focusMode = false;
 
 	// Subscribe to store changes
 	$: currentItinerary = $itinerary;
@@ -78,16 +80,13 @@
 	}
 
 	onMount(() => {
-		// If no itinerary is available, redirect to home
-		if (!$itinerary) {
-			goto('/');
-			return;
-		}
-
 		// Set default selected day to 1 if not set
 		if ($ui.selectedDay < 1) {
 			ui.update((state) => ({ ...state, selectedDay: 1 }));
 		}
+
+		// No redirect check needed - let the template handle loading states
+		// The {#if currentItinerary} / {:else} blocks will show appropriate content
 	});
 
 	function handleBackHome() {
@@ -154,17 +153,33 @@
 					on:dismiss={handleDisclaimerDismiss}
 				/>
 
-				<!-- View Toggle -->
-				<div class="mb-6">
-					<ViewToggle />
+				<!-- View & Focus Controls -->
+				<div class="controls-section">
+					<div class="view-controls">
+						<ViewToggle />
+						<div class="focus-toggle">
+							<label class="focus-label">
+								<input
+									type="checkbox"
+									bind:checked={focusMode}
+									class="focus-input"
+								/>
+								<span class="focus-text">Focus</span>
+								<span class="focus-subtitle">Hide details</span>
+							</label>
+						</div>
+					</div>
 				</div>
 
-				<div id="main-content" role="tabpanel" aria-labelledby="view-toggle">
+				<!-- Trip Overview -->
+				<TripOverview itinerary={currentItinerary} />
+
+				<div id="main-content" role="tabpanel" aria-labelledby="view-toggle" class:focus-mode={focusMode}>
 					{#if $ui.mode === 'timeline'}
 						<!-- Timeline View -->
 						<div class="space-y-8" in:fade={{ duration: 200 }}>
 							{#each currentItinerary.daily_plan as day, i (day.day_index)}
-								<DailyPlan bind:this={dayComponents[i]} {day} />
+								<DailyPlan bind:this={dayComponents[i]} {day} {focusMode} totalDays={currentItinerary.daily_plan.length} />
 							{/each}
 						</div>
 					{:else}
@@ -258,6 +273,92 @@
 		backdrop-filter: blur(1px);
 		border-radius: 24px 24px 0 0;
 		margin-top: 8px;
+	}
+
+	/* Controls Section */
+	.controls-section {
+		margin-bottom: var(--space-6);
+	}
+
+	.view-controls {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+		flex-wrap: wrap;
+	}
+
+	.focus-toggle {
+		background: rgba(255, 255, 255, 0.9);
+		backdrop-filter: blur(8px);
+		border: 1.5px solid rgba(15, 23, 42, 0.12);
+		border-radius: 16px;
+		padding: 4px 12px;
+		box-shadow:
+			0 2px 8px rgba(15, 23, 42, 0.06),
+			inset 0 1px 0 rgba(255, 255, 255, 0.8);
+	}
+
+	.focus-label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		cursor: pointer;
+		font-family: inherit;
+		font-size: 0.875rem;
+		color: #64748b;
+		font-weight: 500;
+		padding: 6px 4px;
+		user-select: none;
+	}
+
+	.focus-input {
+		width: 16px;
+		height: 16px;
+		border: 2px solid #64748b;
+		border-radius: 4px;
+		background: transparent;
+		cursor: pointer;
+		position: relative;
+		appearance: none;
+		transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+	}
+
+	.focus-input:checked {
+		background: #0f172a;
+		border-color: #0f172a;
+	}
+
+	.focus-input:checked::after {
+		content: '';
+		position: absolute;
+		top: 1px;
+		left: 4px;
+		width: 3px;
+		height: 6px;
+		border: solid white;
+		border-width: 0 2px 2px 0;
+		transform: rotate(45deg);
+	}
+
+	.focus-text {
+		font-weight: 600;
+		color: #334155;
+	}
+
+	.focus-input:checked ~ .focus-text {
+		color: #0f172a;
+	}
+
+	.focus-subtitle {
+		font-size: 0.75rem;
+		color: #94a3b8;
+		font-weight: 400;
+	}
+
+	/* Focus mode styles */
+	#main-content.focus-mode {
+		/* Add any global focus mode styling here */
 	}
 
 	/* Smooth transitions for view changes */

@@ -1,211 +1,223 @@
 <script lang="ts">
-	import { cubicOut } from 'svelte/easing';
-	import { createEventDispatcher, onDestroy } from 'svelte';
+	import { createEventDispatcher } from 'svelte';
+	import type { StreamingState } from '$lib/api';
+	import type { SkeletonPreview } from '$lib/types';
+	import { 
+		normalizeSkeleton, 
+		getAdventureHook, 
+		getExperienceTeases, 
+		getDestinationEmoji, 
+		getJourneyTransition, 
+		getDayRange,
+		getExcitementMessage 
+	} from '$lib/utils/normalize';
 
-	const dispatch = createEventDispatcher();
-
-	/** Public API */
+	// Props
+	export let streamingState: StreamingState | null = null;
 	export let visible = false;
-	export let title = 'Preparing your itinerary…';
-	export let backendState: 'idle' | 'queued' | 'running' | 'done' | 'error' = 'idle';
+	export let destination: string | undefined = undefined;
+	export let days: number | null = null;
 
-	/** Timing & pacing configuration */
-	export let totalMs = 180000; // 3 minutes - realistic backend timing
-	export let holdCap = 96; // Max progress while backend is running
-	export let finishMs = 1500; // Final flourish duration
+	const dispatch = createEventDispatcher<{
+		retry: void;
+		useSkeleton: any;
+		cancel: void;
+	}>();
 
-	// Stage configuration - can be customized per use case
-	export let stageFractions = [0.15, 0.20, 0.25, 0.20, 0.15, 0.05];
-	export let stageAnchors = [0, 18, 38, 58, 78, 92];
-	export let stages = [
-		{
-			title: 'Consulting the Atlas…',
-			subtitle: 'Laying out the maps for your destination.'
-		},
-		{
-			title: 'Finding the Hidden Gems…',
-			subtitle: 'Scanning for festivals and secret viewpoints.'
-		},
-		{
-			title: 'Plotting Your Journey…',
-			subtitle: 'Sketching the most delightful routes.'
-		},
-		{
-			title: 'Chatting with the Locals (Figuratively!)…',
-			subtitle: 'Choosing cafés, culture and cozy corners.'
-		},
-		{
-			title: 'Balancing the Budget…',
-			subtitle: 'Making sure the numbers add up.'
-		},
-		{
-			title: 'Adding the Finishing Touches…',
-			subtitle: 'Your adventure is almost ready!'
-		}
-	];
-
-	/** Internal state */
-	let raf = 0;
-	let startTs = 0;
-	let finishStart = 0;
-	let finishing = false;
-	let progress = 0;
-	let baseProgress = 0;
-	let stage = 0;
-
-	// Precompute durations & cumulative sums
-	const durations = (() => {
-		const t = totalMs;
-		return stageFractions.map((f) => Math.max(300, Math.round(f * t)));
-	})();
+	// Derived state - cleaner than props drilling
+	$: stage = streamingState?.stage || 'analyzing';
+	$: progress = streamingState?.progress || 0;
+	$: skeleton = streamingState?.skeleton;
+	$: message = streamingState?.message || 'Preparing your trip...';
+	$: generationPath = streamingState?.generationPath;
 	
-	const cumulative = (() => {
-		const arr = [0];
-		for (const d of durations) arr.push(arr[arr.length - 1] + d);
-		return arr;
-	})();
+	// UI guards
+	$: isPathB = generationPath === 'ai_strategic';
+	$: isPathC = generationPath === 'deterministic';
+	// SIMPLIFIED: Show skeleton if we have skeleton data and stage allows it
+	// Remove strict path requirements that might be causing issues
+	$: showSkeleton = !!skeleton && stage !== 'anticipation' && stage !== 'error' && stage !== 'complete';
+	$: isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
 
-	function lerp(a: number, b: number, t: number) {
-		return a + (b - a) * t;
+	// Extract and normalize skeleton data using bulletproof utility
+	$: normalizedSkeleton = normalizeSkeleton(streamingState?.skeleton);
+	$: timeline = sortTimelineByDay(normalizedSkeleton.timeline);
+	$: uniqueBases = normalizedSkeleton.unique_bases.length > 0 
+		? normalizedSkeleton.unique_bases 
+		: extractBasesFromTimeline(timeline);
+	$: architecture = normalizedSkeleton.architecture;
+	
+	// Extract destination and days with fallbacks
+	$: displayDestination = destination || streamingState?.destination || 'Your destination';
+	$: displayDays = days || streamingState?.duration_days || streamingState?.days;
+	
+
+	// Adventure-focused progress messaging
+	function getStepCopy(progress: number): string {
+		return getExcitementMessage(progress);
 	}
 
-	function computeBaseProgress(elapsed: number) {
-		// Identify active stage
-		let i = 0;
-		for (let s = 0; s < durations.length; s++) {
-			if (elapsed < cumulative[s + 1]) {
-				i = s;
-				break;
-			}
-			i = s;
+	function getHeaderMessage(): string {
+		if (stage === 'anticipation') return '✨ Crafting your perfect Morocco adventure…';
+		if (showSkeleton) return '🗺️ Your journey unfolds…';
+		return `✨ ${getExcitementMessage(progress)}`;
+	}
+
+	function handleRetry() {
+		dispatch('retry');
+	}
+
+	function handleUseSkeleton() {
+		if (skeleton) {
+			dispatch('useSkeleton', skeleton);
 		}
-		stage = i;
-
-		// Calculate progress within current stage
-		const segStart = cumulative[i];
-		const segEnd = cumulative[i + 1];
-		const segDur = Math.max(1, segEnd - segStart);
-		const segT = Math.min(1, Math.max(0, (elapsed - segStart) / segDur));
-
-		const nextAnchor = i + 1 < stageAnchors.length 
-			? stageAnchors[i + 1] 
-			: stageAnchors[stageAnchors.length - 1];
-
-		// Cap progress while backend is still running
-		const targetAnchor = i === stageAnchors.length - 1 && backendState !== 'done'
-			? Math.min(holdCap, nextAnchor)
-			: Math.min(nextAnchor, holdCap);
-
-		const from = stageAnchors[i] ?? 0;
-		const newProgress = lerp(from, targetAnchor, segT);
-		
-		// Ensure monotonic progress
-		return Math.max(baseProgress, newProgress);
 	}
 
-	function loop(ts: number) {
-		if (!startTs) startTs = ts;
+	function handleCancel() {
+		dispatch('cancel');
+	}
 
-		if (!finishing) {
-			const elapsed = ts - startTs;
-			baseProgress = computeBaseProgress(elapsed);
-			const newProgress = backendState === 'done' 
-				? baseProgress 
-				: Math.min(baseProgress, holdCap);
-			progress = Math.max(progress, newProgress);
-		} else {
-			// Final flourish: 96→100%
-			const t = Math.min(1, (ts - finishStart) / finishMs);
-			const eased = cubicOut(t);
-			progress = lerp(progress, 100, eased);
-			
-			if (t >= 1) {
-				progress = 100;
-				dispatch('finish');
-				stop();
-				return;
+	// Sort timeline by day number to ensure correct sequencing
+	function sortTimelineByDay(timeline: any[]): any[] {
+		if (!timeline || !Array.isArray(timeline)) return [];
+		return [...timeline].sort((a, b) => {
+			const dayA = a.day_number || a.day || 0;
+			const dayB = b.day_number || b.day || 0;
+			return dayA - dayB;
+		});
+	}
+
+	// Extract unique bases from timeline if unique_bases is not available
+	function extractBasesFromTimeline(timeline: any[]): string[] {
+		if (!timeline || !Array.isArray(timeline)) return [];
+		const bases = new Set<string>();
+		timeline.forEach(day => {
+			if (day.base_location) {
+				bases.add(day.base_location);
 			}
-		}
-
-		raf = requestAnimationFrame(loop);
+		});
+		return Array.from(bases);
 	}
 
-	function start() {
-		stop();
-		startTs = 0;
-		finishStart = 0;
-		finishing = false;
-		progress = 0;
-		baseProgress = 0;
-		raf = requestAnimationFrame(loop);
+	// Count nights for a base location (safe version)
+	function countNightsInBase(timeline: any[], baseName: string): number {
+		if (!timeline || !Array.isArray(timeline)) return 0;
+		return timeline.filter((day: any) => 
+			day.base_location === baseName && !day.is_travel_day
+		).length;
 	}
 
-	function stop() {
-		if (raf) cancelAnimationFrame(raf);
-		raf = 0;
-	}
-
-	// Lifecycle management
-	$: if (visible) start();
-	$: if (!visible) stop();
-
-	// Handle backend completion
-	$: if (visible && backendState === 'done' && !finishing) {
-		finishing = true;
-		finishStart = performance.now();
-		progress = Math.max(progress, Math.min(baseProgress, holdCap));
-	}
-
-	onDestroy(stop);
-
-	$: currentStage = stages[stage] || stages[stages.length - 1];
+	// Safe nights calculation for template use
+	const nightsFor = (baseName: string): number => 
+		countNightsInBase(timeline, baseName);
 </script>
 
 {#if visible}
-	<div 
-		class="loading-overlay"
-		role="dialog" 
-		aria-modal="true"
-		aria-labelledby="loading-title"
-		aria-describedby="loading-description"
-		aria-live="polite"
-	>
-		<div class="loading-backdrop"></div>
-		
-		<div class="loading-content animate-scale-in">
-			<div class="loading-header">
-				<h2 id="loading-title" class="loading-title">{title}</h2>
-				
-				<div class="loading-stage">
-					<p id="loading-description" class="stage-title">
-						{currentStage.title}
+	<div class="overlay" aria-live="polite" class:mobile={isMobile}>
+		<div class="card" role="status" aria-label="Generating your itinerary">
+			<!-- Header -->
+			<div class="head">
+				<h2>{getHeaderMessage()}</h2>
+				{#if displayDestination !== 'Your destination'}
+					<p class="sub">
+						{displayDestination}{#if displayDays} • {displayDays} {displayDays === 1 ? 'day' : 'days'}{/if}
+						{#if generationPath === 'deterministic'} • Single-base focus{/if}
+						{#if generationPath === 'ai_strategic'} • Multi-hub planner{/if}
 					</p>
-					<p class="stage-subtitle handwriting">
-						{currentStage.subtitle}
-					</p>
-				</div>
+				{/if}
 			</div>
 
-			<div class="progress-section">
-				<div class="progress-track">
-					<div 
-						class="progress-fill"
-						style="--progress: {progress}%"
-						aria-hidden="true"
-					></div>
-				</div>
-				
-				<div class="progress-text">
-					<span class="progress-percentage">{Math.round(progress)}%</span>
-					<span class="progress-label">complete</span>
-				</div>
-			</div>
-			
-			<!-- Escape hint -->
-			<div class="loading-hint">
-				<span class="text-muted text-xs">
-					Press <kbd class="kbd">Esc</kbd> to cancel
-				</span>
+			<!-- Body -->
+			<div class="body">
+				{#if showSkeleton && normalizedSkeleton.base_allocation.length > 0}
+					<!-- Journey Story Flow -->
+					<div class="journey-unfolds">
+						<h3 class="journey-title">YOUR JOURNEY UNFOLDS</h3>
+						
+						<div class="journey-flow">
+							{#each normalizedSkeleton.base_allocation as base, i (`${base.city}-${base.sequence || i}`)}
+								<div class="destination" class:building={false}>
+									<div class="destination-header">
+										<div class="destination-icon">{getDestinationEmoji(base.city)}</div>
+										<div class="destination-info">
+											<h4 class="destination-title">
+												{getDayRange(base, i, normalizedSkeleton.base_allocation)}: {base.city.toUpperCase()}
+											</h4>
+											<p class="adventure-hook">{getAdventureHook(base.city, base.rationale)}</p>
+										</div>
+									</div>
+									
+									<div class="experiences">
+										{#each getExperienceTeases(base.city) as experience}
+											<div class="experience-tease">→ {experience}</div>
+										{/each}
+									</div>
+								</div>
+								
+								<!-- Travel Transition -->
+								{#if i < normalizedSkeleton.base_allocation.length - 1}
+									{@const travelDay = normalizedSkeleton.travel_days.find(td => td.from_city === base.city)}
+									{#if travelDay}
+										<div class="journey-transition">
+											{getJourneyTransition(travelDay)}
+										</div>
+									{/if}
+								{/if}
+							{/each}
+						</div>
+					</div>
+				{/if}
+
+				<!-- Progress -->
+				{#if stage !== 'complete' && stage !== 'error'}
+					<div class="progress" class:with-skeleton={showSkeleton}>
+						<div class="bar">
+							<div class="fill" style={`--progress: ${Math.round(progress)}%`}></div>
+						</div>
+						<div class="meta">
+							<span class="pct">{Math.round(progress)}%</span>
+							<span class="copy">{getStepCopy(progress)}</span>
+						</div>
+					</div>
+				{/if}
+
+				<!-- Success state -->
+				{#if stage === 'complete'}
+					<div class="success">
+						<div class="success-icon">🎉</div>
+						<h3>Perfect! Your adventure is ready.</h3>
+						<p>Complete with detailed activities, local secrets, and perfect timing.</p>
+					</div>
+				{/if}
+
+				<!-- Error state (graceful with skeleton) -->
+				{#if stage === 'error'}
+					<div class="error">
+						<div class="error-icon">😅</div>
+						<h3>We hit a creative snag!</h3>
+						{#if skeleton}
+							<p>Good news: your trip structure is saved. You can continue from this outline while we refetch details.</p>
+							<div class="error-actions">
+								<button class="btn btn-primary" on:click={handleRetry}>
+									🔄 Try Again
+								</button>
+								<button class="btn btn-secondary" on:click={handleUseSkeleton}>
+									📖 Use Draft Version
+								</button>
+							</div>
+						{:else}
+							<p>Please try again — the connection dropped.</p>
+							<div class="error-actions">
+								<button class="btn btn-primary" on:click={handleRetry}>
+									🔄 Try Again
+								</button>
+								<button class="btn btn-ghost" on:click={handleCancel}>
+									← Back to Form
+								</button>
+							</div>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		</div>
 	</div>
@@ -218,198 +230,524 @@
 }} />
 
 <style>
-	.loading-overlay {
+	/* Overlay positioning */
+	.overlay {
 		position: fixed;
 		inset: 0;
-		z-index: var(--z-modal);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: var(--space-4);
-	}
-
-	.loading-backdrop {
-		position: absolute;
-		inset: 0;
-		background: rgba(28, 25, 23, 0.25);
+		z-index: 30;
+		display: grid;
+		place-items: center;
+		background: rgba(0, 0, 0, 0.02);
 		backdrop-filter: blur(2px);
+		pointer-events: none; /* card handles interactions */
 	}
 
-	.loading-content {
-		position: relative;
-		width: 100%;
-		max-width: 560px;
-		background: var(--paper);
-		border: 1px solid rgba(28, 25, 23, 0.1);
+	.card {
+		pointer-events: auto;
+		width: min(720px, 92vw);
+		max-height: 85vh;
+		background: rgba(255, 255, 255, 0.95);
+		border: 1px solid rgba(28, 25, 23, 0.08);
+		backdrop-filter: blur(20px);
 		border-radius: var(--r-2xl);
-		box-shadow: var(--shadow-xl);
-		padding: var(--space-8);
-		z-index: 1;
+		box-shadow: 
+			0 10px 40px rgba(28, 25, 23, 0.12),
+			0 4px 12px rgba(28, 25, 23, 0.08);
+		padding: var(--space-6);
+		overflow-y: auto;
 	}
 
-	.loading-header {
-		margin-bottom: var(--space-6);
-	}
-
-	.loading-title {
-		font-family: var(--font-heading);
-		font-size: var(--text-2xl);
+	/* Header */
+	.head h2 {
+		margin: 0 0 var(--space-2) 0;
+		font-family: var(--font-handwriting);
+		font-size: var(--text-xl);
 		font-weight: 600;
-		color: var(--ink);
-		margin: 0 0 var(--space-4) 0;
-		line-height: var(--leading-tight);
-	}
-
-	.loading-stage {
-		margin-top: var(--space-3);
-	}
-
-	.stage-title {
-		font-family: var(--font-heading);
-		font-size: var(--text-base);
-		font-weight: 500;
 		color: var(--accent);
-		margin: 0 0 var(--space-1) 0;
+		transform: rotate(-0.3deg);
 	}
 
-	.stage-subtitle {
-		font-size: var(--text-sm);
-		color: var(--muted);
+	.sub {
 		margin: 0;
-		line-height: var(--leading-relaxed);
+		color: var(--muted);
+		font-size: var(--text-sm);
+		opacity: 0.9;
 	}
 
-	.progress-section {
+	.body {
+		margin-top: var(--space-4);
+	}
+
+	/* Journey Story Flow */
+	.journey-unfolds {
+		padding: var(--space-5);
+		background: linear-gradient(135deg, 
+			rgba(194, 65, 12, 0.03), 
+			rgba(194, 65, 12, 0.01),
+			rgba(245, 158, 11, 0.02)
+		);
+		border: 1px solid rgba(194, 65, 12, 0.1);
+		border-radius: var(--r-xl);
 		margin-bottom: var(--space-4);
 	}
 
-	.progress-track {
-		height: 12px;
-		width: 100%;
-		background: var(--surface);
-		border-radius: var(--r-full);
-		overflow: hidden;
-		position: relative;
-	}
-
-	.progress-fill {
-		height: 100%;
-		width: var(--progress);
-		background: linear-gradient(
-			90deg,
-			var(--accent) 0%,
-			var(--accent-light) 100%
-		);
-		border-radius: var(--r-full);
-		transition: width var(--duration-normal) var(--ease-out);
-		position: relative;
-	}
-
-	.progress-fill::after {
-		content: '';
-		position: absolute;
-		top: 0;
-		right: 0;
-		width: 20px;
-		height: 100%;
-		background: linear-gradient(
-			90deg,
-			transparent 0%,
-			rgba(255, 255, 255, 0.3) 100%
-		);
-		animation: shimmer 2s ease-in-out infinite;
-	}
-
-	.progress-text {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-top: var(--space-2);
-	}
-
-	.progress-percentage {
-		font-family: var(--font-mono);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		color: var(--accent);
-	}
-
-	.progress-label {
-		font-size: var(--text-xs);
-		color: var(--muted);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
-	}
-
-	.loading-hint {
+	.journey-title {
 		text-align: center;
-		margin-top: var(--space-2);
+		font-family: var(--font-handwriting);
+		font-size: var(--text-lg);
+		color: var(--accent);
+		margin: 0 0 var(--space-5) 0;
+		letter-spacing: 0.5px;
+		transform: rotate(-0.5deg);
 	}
 
-	.kbd {
-		display: inline-block;
-		padding: 1px 4px;
-		background: var(--surface);
-		border: 1px solid rgba(28, 25, 23, 0.2);
-		border-radius: var(--r-sm);
-		font-family: var(--font-mono);
-		font-size: 10px;
+	.journey-flow {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	/* Destination Cards */
+	.destination {
+		background: rgba(255, 255, 255, 0.7);
+		border: 1px solid rgba(194, 65, 12, 0.1);
+		border-radius: var(--r-lg);
+		padding: var(--space-4);
+		transition: all 0.3s ease;
+	}
+
+	.destination.building {
+		background: rgba(245, 158, 11, 0.1);
+		border-color: rgba(245, 158, 11, 0.2);
+		box-shadow: 0 4px 12px rgba(245, 158, 11, 0.1);
+	}
+
+	.destination-header {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+	}
+
+	.destination-icon {
+		font-size: 2rem;
+		flex-shrink: 0;
 		line-height: 1;
 	}
 
-	@keyframes shimmer {
-		0%, 100% {
-			opacity: 0;
-		}
-		50% {
-			opacity: 1;
-		}
+	.destination-info {
+		flex: 1;
 	}
 
-	/* Mobile responsiveness */
-	@media (max-width: 640px) {
-		.loading-content {
-			padding: var(--space-6);
-			margin: var(--space-4);
-		}
-		
-		.loading-title {
-			font-size: var(--text-xl);
-		}
+	.destination-title {
+		font-family: var(--font-handwriting);
+		font-size: var(--text-lg);
+		color: var(--accent);
+		margin: 0 0 var(--space-2) 0;
+		transform: rotate(-0.2deg);
+		font-weight: 600;
 	}
 
-	/* Reduced motion */
+	.adventure-hook {
+		color: var(--muted);
+		font-style: italic;
+		font-size: var(--text-sm);
+		margin: 0;
+		line-height: 1.4;
+	}
+
+	.experiences {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.experience-tease {
+		color: var(--ink);
+		font-size: var(--text-sm);
+		line-height: 1.3;
+		opacity: 0.8;
+	}
+
+	/* Journey Transitions */
+	.journey-transition {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: var(--space-3) 0;
+		font-size: var(--text-sm);
+		color: var(--muted);
+		font-style: italic;
+		text-align: center;
+		position: relative;
+		background: var(--surface);
+		padding: var(--space-2) var(--space-4);
+		border-radius: 999px;
+		border: 1px solid rgba(194, 65, 12, 0.08);
+		z-index: 2;
+	}
+
+	.journey-transition::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 50%;
+		height: 1px;
+		background: linear-gradient(90deg, transparent, rgba(194, 65, 12, 0.2), transparent);
+		z-index: 1;
+	}
+
+	.row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+	}
+
+	.badge {
+		background: var(--accent);
+		color: white;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		padding: var(--space-1) var(--space-3);
+		border-radius: 999px;
+		white-space: nowrap;
+	}
+
+	.why {
+		font-size: var(--text-sm);
+	}
+
+	.why summary {
+		cursor: pointer;
+		color: var(--accent);
+		font-weight: 500;
+		list-style: none;
+	}
+
+	.why summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.why summary::before {
+		content: '→';
+		margin-right: var(--space-1);
+		transition: transform 0.2s ease;
+	}
+
+	.why[open] summary::before {
+		transform: rotate(90deg);
+	}
+
+	.why p {
+		margin: var(--space-2) 0 0 var(--space-4);
+		color: var(--muted);
+		font-style: italic;
+	}
+
+	/* Bases */
+	.bases {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.chip {
+		background: rgba(255, 255, 255, 0.8);
+		border: 1px solid rgba(194, 65, 12, 0.12);
+		padding: var(--space-2) var(--space-3);
+		border-radius: 999px;
+		font-size: var(--text-sm);
+		font-weight: 500;
+	}
+
+	.chip em {
+		margin-left: var(--space-2);
+		font-style: normal;
+		color: var(--muted);
+		font-size: var(--text-xs);
+	}
+
+	/* Timeline */
+	.timeline {
+		display: flex;
+		gap: var(--space-2);
+		overflow-x: auto;
+		padding-bottom: var(--space-1);
+		scrollbar-width: thin;
+		scrollbar-color: rgba(194, 65, 12, 0.3) transparent;
+	}
+
+	.timeline::-webkit-scrollbar {
+		height: 4px;
+	}
+
+	.timeline::-webkit-scrollbar-thumb {
+		background: rgba(194, 65, 12, 0.3);
+		border-radius: 999px;
+	}
+
+	.timeline.stacked {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+
+	.pill {
+		white-space: nowrap;
+		background: rgba(255, 255, 255, 0.9);
+		border: 1px solid rgba(28, 25, 23, 0.08);
+		padding: var(--space-2) var(--space-3);
+		border-radius: 999px;
+		font-size: var(--text-sm);
+		flex-shrink: 0;
+	}
+
+	.pill strong {
+		color: var(--accent);
+	}
+
+	.pill .move {
+		margin-left: var(--space-2);
+		color: #ef4444;
+		font-weight: 600;
+	}
+
+	/* Progress */
+	.progress {
+		margin-top: var(--space-4);
+	}
+
+	.progress.with-skeleton {
+		margin-top: 0;
+	}
+
+	.bar {
+		height: 8px;
+		background: rgba(28, 25, 23, 0.08);
+		border-radius: 999px;
+		overflow: hidden;
+	}
+
+	.fill {
+		height: 100%;
+		width: var(--progress);
+		background: linear-gradient(90deg, var(--accent), rgba(194, 65, 12, 0.75));
+		border-radius: 999px;
+		position: relative;
+		transition: width 0.3s ease;
+	}
+
+	.fill::after {
+		content: '';
+		position: absolute;
+		right: 0;
+		top: 0;
+		height: 100%;
+		width: 18px;
+		background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4));
+		border-radius: 999px;
+	}
+
+	.meta {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		margin-top: var(--space-2);
+		font-size: var(--text-sm);
+		color: var(--muted);
+		gap: var(--space-3);
+	}
+
+	.pct {
+		font-variant-numeric: tabular-nums;
+		font-weight: 600;
+		color: var(--accent);
+		flex-shrink: 0;
+	}
+
+	.copy {
+		text-align: right;
+		font-style: italic;
+	}
+
+	/* Success state */
+	.success {
+		text-align: center;
+		padding: var(--space-4) 0;
+	}
+
+	.success-icon {
+		font-size: 3rem;
+		margin-bottom: var(--space-3);
+		animation: celebration 2s ease-in-out infinite;
+	}
+
+	@keyframes celebration {
+		0%, 100% { transform: scale(1) rotate(0deg); }
+		25% { transform: scale(1.1) rotate(-3deg); }
+		75% { transform: scale(1.1) rotate(3deg); }
+	}
+
+	.success h3 {
+		margin: 0 0 var(--space-2) 0;
+		font-family: var(--font-handwriting);
+		font-size: var(--text-lg);
+		color: var(--accent);
+		transform: rotate(-0.2deg);
+	}
+
+	.success p {
+		margin: 0;
+		color: var(--muted);
+		font-style: italic;
+	}
+
+	/* Error state */
+	.error {
+		text-align: center;
+		padding: var(--space-4);
+		background: linear-gradient(135deg, rgba(239, 68, 68, 0.05), rgba(239, 68, 68, 0.02));
+		border: 1px solid rgba(239, 68, 68, 0.1);
+		border-radius: var(--r-lg);
+	}
+
+	.error-icon {
+		font-size: 2.5rem;
+		margin-bottom: var(--space-3);
+	}
+
+	.error h3 {
+		margin: 0 0 var(--space-2) 0;
+		font-family: var(--font-handwriting);
+		font-size: var(--text-lg);
+		color: #dc2626;
+		transform: rotate(-0.2deg);
+	}
+
+	.error p {
+		margin: 0 0 var(--space-4) 0;
+		color: var(--muted);
+	}
+
+	.error-actions {
+		display: flex;
+		gap: var(--space-3);
+		justify-content: center;
+		flex-wrap: wrap;
+	}
+
+	/* Buttons */
+	.btn {
+		padding: var(--space-2) var(--space-4);
+		border-radius: var(--r-lg);
+		font-weight: 500;
+		cursor: pointer;
+		transition: all 0.2s ease;
+		border: 1px solid transparent;
+		font-size: var(--text-sm);
+	}
+
+	.btn-primary {
+		background: var(--accent);
+		color: white;
+	}
+
+	.btn-primary:hover {
+		background: #a0370a;
+		transform: translateY(-1px);
+	}
+
+	.btn-secondary {
+		background: rgba(28, 25, 23, 0.08);
+		color: var(--ink);
+		border-color: rgba(28, 25, 23, 0.12);
+	}
+
+	.btn-secondary:hover {
+		background: rgba(28, 25, 23, 0.12);
+		transform: translateY(-1px);
+	}
+
+	.btn-ghost {
+		background: transparent;
+		color: var(--muted);
+		border-color: rgba(28, 25, 23, 0.12);
+	}
+
+	.btn-ghost:hover {
+		color: var(--ink);
+		border-color: rgba(28, 25, 23, 0.2);
+	}
+
+	/* Mobile responsive */
+	.overlay.mobile .card {
+		width: 95vw;
+		padding: var(--space-4);
+	}
+
+	.overlay.mobile .head h2 {
+		font-size: var(--text-lg);
+	}
+
+	.overlay.mobile .meta {
+		flex-direction: column;
+		gap: var(--space-2);
+		text-align: center;
+	}
+
+	.overlay.mobile .copy {
+		text-align: center;
+	}
+
+	.overlay.mobile .error-actions {
+		flex-direction: column;
+	}
+
+	/* Mobile journey flow */
+	.overlay.mobile .journey-unfolds {
+		padding: var(--space-4);
+	}
+
+	.overlay.mobile .destination-header {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+	}
+
+	.overlay.mobile .destination-icon {
+		font-size: 1.5rem;
+	}
+
+	.overlay.mobile .destination-title {
+		font-size: var(--text-base);
+	}
+
+	/* Accessibility */
 	@media (prefers-reduced-motion: reduce) {
-		.progress-fill {
+		.success-icon {
+			animation: none;
+		}
+
+		.fill,
+		.btn {
 			transition: none;
 		}
-		
-		.progress-fill::after {
-			animation: none;
-			opacity: 0;
-		}
 	}
 
-	/* High contrast */
 	@media (prefers-contrast: high) {
-		.loading-content {
-			border: 2px solid var(--accent);
+		.card {
+			background: white;
+			border-color: var(--ink);
 		}
-		
-		.progress-track {
-			background: #f1f5f9;
-			border: 1px solid var(--accent);
-		}
-		
-		.progress-fill {
-			background: var(--accent);
-		}
-	}
 
-	/* Print styles */
-	@media print {
-		.loading-overlay {
-			display: none;
+		.skeleton {
+			background: #f9f9f9;
+			border-color: var(--ink);
+		}
+
+		.badge {
+			background: var(--ink);
 		}
 	}
 </style>

@@ -1,40 +1,203 @@
 <script lang="ts">
+	// New Architecture - Clean separation of concerns
+	import ItineraryFormSimple from '$lib/components/ItineraryFormSimple.svelte';
+	import StreamingContainer from '$lib/components/streaming/StreamingContainer.svelte';
+	import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
 	import Loading from '$lib/components/LoadingAnimation.svelte';
-	import ItineraryForm from '$lib/components/ItineraryForm.svelte';
+	
+	// Services
+	import { FormController } from '$lib/services/FormController';
+	
+	// Utils
+	import { debugLog } from '$lib/utils/logger';
+	
+	// Legacy imports for fallback
 	import { postItinerary, type JobState } from '$lib/api';
 	import { itinerary } from '$lib/stores';
 	import { resolveArtwork } from '$lib/artwork';
 	import { goto } from '$app/navigation';
-	import type { ItineraryRequest } from '$lib/types';
+	import { FeatureFlags } from '$lib/utils/feature-flags';
+	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 
-	// Loader state
+	// Artwork state interface for streaming progress synchronization
+	interface ArtworkState {
+		blur: number;
+		brightness: number;
+		scale: number;
+		transition: string;
+	}
+
+	// Clean state management
+	let mode: 'form' | 'streaming' | 'complete' = 'form';
+	let currentRequest: ItineraryRequest | null = null;
+	let currentStream: any = null; // StreamingState from orchestrator
+	let formController = new FormController();
+	
+	// Streaming mode validation
+	$: streamingReady = mode === 'streaming' && currentRequest;
+	
+	// Legacy fallback state
 	let loading = false;
-	let backendState: JobState = 'idle'; // 'idle' | 'queued' | 'running' | 'done' | 'error'
+	let backendState: JobState = 'queued';
 
 	// Artwork reacts to the destination being typed
 	let destForArt = '';
 	$: art = resolveArtwork(destForArt);
 
+	// Clean form submission handler
 	async function handleFormSubmit(e: CustomEvent<Partial<ItineraryRequest>>) {
-		const payload = e.detail;
+		debugLog.generation('Form submitted:', e.detail);
+		debugLog.ui('HybridUI enabled:', FeatureFlags.hybridUI);
+		debugLog.ui('OverlayMode enabled:', FeatureFlags.overlayMode);
+		const payload = e.detail as ItineraryRequest;
 
-		loading = true;
-		backendState = 'queued';
-
-		try {
-			const result = await postItinerary(payload as ItineraryRequest, (s) => (backendState = s));
-			itinerary.set(result);
-			// Wait a tick to ensure store update propagates before navigation
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		} catch (err) {
-			console.error(err);
-			backendState = 'error';
-			loading = false;
+		if (FeatureFlags.hybridUI) {
+			debugLog.ui('Using hybrid UI architecture');
+			// New architecture - use StreamingContainer
+			try {
+				currentRequest = payload;
+				debugLog.generation('Setting currentRequest:', currentRequest);
+				mode = 'streaming';
+				debugLog.ui('Mode set to streaming');
+				
+				// Initialize artwork for overlay mode
+				if (FeatureFlags.overlayMode) {
+					debugLog.ui('Initializing overlay mode artwork');
+					// Start with maximum blur/dim for smooth reveal
+					applyArtworkState({
+						blur: 6,
+						brightness: 0.4,
+						scale: 0.98,
+						transition: 'all 400ms cubic-bezier(0.4, 0, 0.2, 1)'
+					});
+				}
+				
+				debugLog.ui('🚀 Starting streaming generation with new architecture');
+				debugLog.ui('🔍 Template check - mode:', mode, 'currentRequest:', !!currentRequest);
+			} catch (err) {
+				debugLog.error('❌ Failed to start streaming generation:', err);
+				mode = 'form';
+				resetArtwork();
+				alert('Failed to start generation. Please try again.');
+			}
+		} else {
+			// Legacy flow fallback
+			debugLog.ui('🔄 Using legacy job-based flow');
+			loading = true;
+			backendState = 'queued';
+			try {
+				const result = await postItinerary(payload, (s) => (backendState = s));
+				itinerary.set(result);
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			} catch (err) {
+				debugLog.error(err);
+				backendState = 'error';
+				loading = false;
+			}
 		}
+	}
+
+
+	// Handle streaming error
+	function handleStreamingError(event: CustomEvent<{ error: string; skeleton?: any }>) {
+		debugLog.error('❌ Generation failed:', event.detail);
+		// StreamingContainer handles error states internally
+		// We could add global error handling here if needed
+	}
+
+	// Handle retry request from StreamingContainer
+	function handleStreamingRetry() {
+		debugLog.ui('🔄 Retrying generation');
+		mode = 'form';
+		currentRequest = null;
 	}
 
 	function onDestChange(e: CustomEvent<string>) {
 		destForArt = e.detail || '';
+	}
+
+	// Artwork synchronization with streaming progress
+	function applyArtworkState(artworkState: ArtworkState) {
+		if (typeof document === 'undefined') return; // SSR safety
+		
+		const { blur, brightness, scale, transition } = artworkState;
+		
+		// Apply CSS custom properties for smooth artwork animation
+		document.documentElement.style.setProperty('--art-blur', `${blur.toFixed(2)}px`);
+		document.documentElement.style.setProperty('--art-brightness', brightness.toFixed(3));
+		document.documentElement.style.setProperty('--art-scale', scale.toFixed(3));
+		document.documentElement.style.setProperty('--art-transition', transition);
+	}
+
+	// Reset artwork to default state
+	function resetArtwork() {
+		if (typeof document === 'undefined') return; // SSR safety
+		
+		document.documentElement.style.setProperty('--art-blur', '0px');
+		document.documentElement.style.setProperty('--art-brightness', '0.7');
+		document.documentElement.style.setProperty('--art-scale', '1.0');
+		document.documentElement.style.setProperty('--art-transition', 'all 800ms cubic-bezier(0.4, 0, 0.2, 1)');
+	}
+
+	// Enhanced streaming handlers with overlay mode
+	function handleStreamingStateChange(state: any) {
+		currentStream = state;
+		debugLog.ui('🔄 Streaming state update:', state);
+	}
+
+	function handleStreamingComplete(event: CustomEvent<ItineraryResponse>) {
+		debugLog.ui('✅ Generation completed:', event.detail);
+		
+		if (FeatureFlags.overlayMode) {
+			// Reset artwork to crisp state
+			resetArtwork();
+			// Give brief moment to see completion, then navigate
+			setTimeout(() => {
+				mode = 'complete';
+				goto('/itinerary');
+			}, 1500);
+		} else {
+			// Legacy behavior
+			mode = 'complete';
+			setTimeout(() => {
+				goto('/itinerary');
+			}, 2000);
+		}
+	}
+
+	function handleOverlayRetry() {
+		debugLog.ui('🔄 Retrying from overlay');
+		mode = 'form';
+		currentRequest = null;
+		currentStream = null;
+		resetArtwork();
+	}
+
+	function handleOverlayCancel() {
+		debugLog.ui('❌ Canceling from overlay');
+		mode = 'form';
+		currentRequest = null;
+		currentStream = null;
+		resetArtwork();
+	}
+
+	function handleOverlayUseSkeleton(event: CustomEvent<any>) {
+		debugLog.ui('📖 Using skeleton version:', event.detail);
+		// Convert skeleton to minimal itinerary and navigate
+		// This would implement the graceful error recovery
+		goto('/itinerary');
+	}
+
+	// Calculate days for overlay display
+	function deriveDays(request: ItineraryRequest | null): number | null {
+		if (!request) return null;
+		if (request.duration_days) return request.duration_days;
+		if (request.start_date && request.end_date) {
+			const start = new Date(request.start_date);
+			const end = new Date(request.end_date);
+			return Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+		}
+		return null;
 	}
 
 	function handleFinish() {
@@ -44,9 +207,15 @@
 			goto('/itinerary');
 		}
 	}
+	
+	// Debug helpers for template
+	function logDebugMessage(message: string) {
+		debugLog.ui(message);
+		return true;
+	}
 </script>
 
-<!-- 12-Column Grid Layout System -->
+<!-- Clean Architecture - 12-Column Grid Layout System -->
 <div class="grid-container">
 	<!-- Artwork Layer - Distinct layer behind content -->
 	<div class="artwork-layer">
@@ -58,30 +227,49 @@
 		/>
 	</div>
 
-	<!-- Main Content Grid - 12 Columns -->
+	<!-- Main Content Grid - Asymmetrical Layout -->
 	<main class="main-grid">
-		<!-- Content Area: Columns 1-6 -->
+		<!-- Content Area: Left Column (~60%) -->
 		<section class="content-area">
-			<!-- Hero Section -->
-			<header class="hero-section">
-				<h1 class="hero-headline">
-					<span class="headline-primary">Atlas Draft</span>
-				</h1>
-				<p class="hero-description">
-					Your handcrafted, intelligent travel journal.
-				</p>
-			</header>
-
-			<!-- Form Section -->
-			<section class="form-container">
-				<div class="form-header">
-					<h2 class="form-title">Where to next?</h2>
+			{#if mode === 'form'}
+				<!-- Clean minimal design - just the form -->
+				<div class="form-container">
+					<ItineraryFormSimple 
+						on:submit={handleFormSubmit} 
+						on:destinationChange={onDestChange}
+					/>
 				</div>
-				<ItineraryForm on:submitForm={handleFormSubmit} on:destinationChange={onDestChange} />
-			</section>
+
+			{:else if mode === 'streaming' && currentRequest}
+				<StreamingContainer 
+					request={currentRequest}
+					overlayMode={FeatureFlags.overlayMode}
+					on:complete={handleStreamingComplete}
+					on:error={handleStreamingError}
+					on:retry={handleStreamingRetry}
+					on:stateChange={handleStreamingStateChange}
+					on:artworkSync={(e) => applyArtworkState(e.detail)}
+				/>
+
+			{:else if mode === 'complete'}
+				<!-- Simple completion state - brief success message before navigation -->
+				<div class="success-container">
+					<div class="success-header">
+						<span class="success-emoji">🎉</span>
+						<h2>Your adventure is ready!</h2>
+						<p>Redirecting you to your personalized itinerary...</p>
+					</div>
+				</div>
+
+			{:else}
+				<!-- Fallback loading state -->
+				<div class="fallback-loading">
+					<Loading visible={true} backendState="queued" totalMs={10000} />
+				</div>
+			{/if}
 		</section>
 
-		<!-- Breathing Room: Columns 7-12 (Empty space for artwork) -->
+		<!-- Breathing Room: Right Column (~40%) - Empty space for artwork -->
 		<div class="breathing-space"></div>
 	</main>
 
@@ -136,16 +324,18 @@
 	</section>
 </div>
 
-<!-- Clean, monotonic, ~3min loader for AI processing -->
-<Loading visible={loading} {backendState} totalMs={180000} holdCap={96} on:finish={handleFinish} />
+<!-- Fallback loader for non-hybrid flow -->
+{#if !FeatureFlags.hybridUI}
+	<Loading visible={loading} {backendState} totalMs={180000} holdCap={96} on:finish={handleFinish} />
+{/if}
 
 <style>
-	/* 12-COLUMN GRID SYSTEM - Precise Layout Control */
+	/* 12-COLUMN GRID SYSTEM - Clean Architecture */
 
 	/* Grid Container - Paper-textured Foundation */
 	.grid-container {
 		min-height: 100vh;
-		background: var(--paper); /* Clean paper white */
+		background: var(--paper);
 		background-image: 
 			radial-gradient(circle at 20% 80%, rgba(28, 25, 23, 0.01) 1px, transparent 1px),
 			radial-gradient(circle at 80% 20%, rgba(28, 25, 23, 0.01) 1px, transparent 1px);
@@ -154,7 +344,7 @@
 		overflow-x: hidden;
 	}
 
-	/* Artwork Layer - Distinct Layer Behind Content (z-0) */
+	/* Artwork Layer - Distinct Layer Behind Content */
 	.artwork-layer {
 		position: fixed;
 		inset: 0;
@@ -166,7 +356,7 @@
 		padding-right: 2rem;
 	}
 	
-	/* Gradient Fade Integration - Seamless Blending */
+	/* Gradient Fade Integration */
 	.artwork-layer::before {
 		content: '';
 		position: absolute;
@@ -189,12 +379,10 @@
 		height: 85vh;
 		width: auto;
 		object-fit: contain;
-		/* Elegant sketch effect suitable for paper background */
-		filter: brightness(0.7) contrast(1.3) saturate(0.4);
-		transform: translateX(var(--art-nudge, 0));
-		transition: all 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+		filter: brightness(var(--art-brightness, 0.7)) contrast(1.3) saturate(0.4) blur(var(--art-blur, 0px));
+		transform: translateX(var(--art-nudge, 0)) scale(var(--art-scale, 1.0));
+		transition: var(--art-transition, all 0.8s cubic-bezier(0.4, 0, 0.2, 1));
 		opacity: 0.5;
-		/* Dark mask for paper background - positioned behind gradient fade */
 		mask: linear-gradient(
 			to right,
 			transparent 0%,
@@ -205,7 +393,7 @@
 		);
 	}
 
-	/* Main Asymmetrical Grid (z-10) - Magazine Layout */
+	/* Main Asymmetrical Grid */
 	.main-grid {
 		position: relative;
 		z-index: 10;
@@ -219,112 +407,71 @@
 		margin: 0 auto;
 	}
 
-	/* Content Area - Left Column (60%) */
+	/* Content Area - Left Column */
 	.content-area {
-		grid-column: 1; /* First column in asymmetrical layout */
-		display: flex;
-		flex-direction: column;
-		gap: 3rem;
-		max-width: 100%;
-		/* Ensure proper content containment */
-		padding-right: 1rem;
+		grid-column: 1;
+		background: transparent;
+		padding: 0;
 	}
 
-	/* Artwork Space - Right Column (40%) */
+	/* Artwork Space - Right Column */
 	.breathing-space {
-		grid-column: 2; /* Second column in asymmetrical layout */
-		/* Intentionally empty - this is where artwork shines through */
+		grid-column: 2;
 		position: relative;
 	}
 
-	/* Hero Section Styling */
-	.hero-section {
-		display: flex;
-		flex-direction: column;
-		gap: 1.5rem;
-	}
 
-	.hero-headline {
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.headline-primary {
-		/* Roboto - The Structural Foundation */
-		font-family:
-			'Roboto',
-			-apple-system,
-			BlinkMacSystemFont,
-			system-ui,
-			sans-serif;
-		font-size: clamp(3rem, 5vw, 4.5rem);
-		font-weight: 600; /* Semi-bold for premium confidence */
-		line-height: 0.95;
-		color: var(--ink); /* Dark text for paper background */
-		letter-spacing: -0.025em; /* Slightly tight for premium feel */
-		text-shadow: none; /* Remove shadow for paper background */
-	}
-
-	.hero-description {
-		/* Caveat - The Artistic Personality (for sub-headline) */
-		font-family: 'Caveat', cursive;
-		font-size: clamp(1.25rem, 2.2vw, 1.5rem);
-		line-height: 1.6;
-		color: var(--muted); /* Muted text for subtitle */
-		font-weight: 500;
-		opacity: 0.95;
-		max-width: 32rem;
-		font-style: normal;
-		transform: rotate(-0.5deg); /* Subtle handwritten angle */
-	}
-
-	/* Form Container - Card-less Paper Integration */
+	/* Container Styles */
 	.form-container {
-		/* Seamlessly integrated with paper background */
-		background: var(--paper);
-		/* Subtle top border for definition */
-		border-top: 1px solid rgba(28, 25, 23, 0.1);
-		/* Slight background variation for gentle indentation feel */
-		background-color: rgba(250, 250, 249, 0.7);
-		border-radius: 0; /* No card borders */
-		padding: 2.5rem 0; /* Top/bottom padding only */
+		background: transparent;
+		padding: 0;
 		position: relative;
-		/* Gentle inset shadow for journal page depth */
-		box-shadow: inset 0 1px 3px rgba(28, 25, 23, 0.08);
-		transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 	}
 
-	.form-container:focus-within {
-		/* Subtle accent border when any input is focused */
-		border-top-color: var(--accent);
-		background-color: rgba(250, 250, 249, 0.9);
-		box-shadow: 
-			inset 0 1px 3px rgba(28, 25, 23, 0.08),
-			inset 0 3px 0 var(--accent);
+	/* Success State */
+	.success-container {
+		text-align: center;
+		padding: 3rem 0;
 	}
 
-	/* Form Header */
-	.form-header {
-		margin-bottom: 1.5rem;
+	.success-header {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 1rem;
 	}
 
-	.form-title {
-		/* Caveat - Artistic personality for form prompt */
-		font-family: 'Caveat', cursive;
-		font-size: 1.375rem;
-		font-weight: 500;
-		color: var(--accent); /* Design system accent color */
+	.success-emoji {
+		font-size: 4rem;
+		animation: celebration 2s ease-in-out infinite;
+	}
+
+	@keyframes celebration {
+		0%, 100% { transform: scale(1) rotate(0deg); }
+		25% { transform: scale(1.1) rotate(-3deg); }
+		75% { transform: scale(1.1) rotate(3deg); }
+	}
+
+	.success-header h2 {
+		font-family: var(--font-handwriting);
+		font-size: var(--text-2xl);
+		color: var(--accent);
 		margin: 0;
 		transform: rotate(-0.3deg);
 	}
 
-	/* Features Section - Below the fold */
+	.success-header p {
+		color: var(--muted);
+		margin: 0;
+		font-style: italic;
+	}
+
+	/* Features Section */
 	.features-section {
-		background: rgba(15, 23, 42, 0.4);
-		backdrop-filter: blur(8px);
+		background: linear-gradient(135deg, rgba(194, 65, 12, 0.05) 0%, rgba(194, 65, 12, 0.02) 100%);
+		border-top: 1px solid rgba(194, 65, 12, 0.1);
 		padding: 4rem 2rem;
-		margin-top: 2rem;
+		margin-top: 4rem;
 	}
 
 	.features-grid {
@@ -336,26 +483,27 @@
 	}
 
 	.feature-card {
-		text-align: center;
+		text-align: left;
 		padding: 2rem 1.5rem;
-		background: rgba(30, 41, 59, 0.6);
+		background: rgba(255, 255, 255, 0.7);
 		border-radius: 16px;
-		border: 1px solid rgba(248, 250, 252, 0.08);
+		border: 1px solid rgba(194, 65, 12, 0.1);
 		transition: all 0.3s ease;
+		backdrop-filter: blur(10px);
 	}
 
 	.feature-card:hover {
-		transform: translateY(-4px);
-		background: rgba(30, 41, 59, 0.8);
-		border-color: rgba(249, 115, 22, 0.2);
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+		transform: translateY(-2px);
+		background: rgba(255, 255, 255, 0.9);
+		border-color: rgba(194, 65, 12, 0.3);
+		box-shadow: 0 8px 24px rgba(194, 65, 12, 0.1);
 	}
 
 	.feature-icon {
 		width: 48px;
 		height: 48px;
-		margin: 0 auto 1.5rem;
-		color: #f97316; /* Burnt orange accent */
+		margin: 0 0 1.5rem 0;
+		color: var(--accent, #C2410C);
 		opacity: 0.9;
 	}
 
@@ -365,31 +513,19 @@
 	}
 
 	.feature-title {
-		/* Roboto - Structural foundation for headings */
-		font-family:
-			'Roboto',
-			-apple-system,
-			BlinkMacSystemFont,
-			system-ui,
-			sans-serif;
+		font-family: var(--font-heading, system-ui), sans-serif;
 		font-size: 1.25rem;
 		font-weight: 600;
-		color: #f8fafc;
+		color: var(--ink, #1C1917);
 		margin: 0 0 1rem 0;
 		letter-spacing: -0.01em;
 	}
 
 	.feature-description {
-		/* Inter - Voice of clarity for body text */
-		font-family:
-			'Inter',
-			-apple-system,
-			BlinkMacSystemFont,
-			system-ui,
-			sans-serif;
+		font-family: var(--font-body, system-ui), sans-serif;
 		font-size: 0.95rem;
 		line-height: 1.6;
-		color: #cbd5e1;
+		color: var(--muted, #78716C);
 		margin: 0;
 		opacity: 0.9;
 	}
@@ -401,7 +537,7 @@
 		opacity: 0.65;
 	}
 
-	/* Responsive Grid Adjustments */
+	/* Responsive Design */
 	@media (max-width: 1400px) {
 		.main-grid {
 			gap: 1.25rem;
@@ -409,33 +545,7 @@
 		}
 	}
 
-	@media (max-width: 1200px) {
-		/* Adjust content to use more columns */
-		.content-area {
-			grid-column: 1 / 8; /* Spans columns 1-7 */
-		}
-
-		.breathing-space {
-			grid-column: 8 / 13; /* Spans columns 8-12 */
-		}
-	}
-
-	@media (max-width: 1024px) {
-		.content-area {
-			grid-column: 1 / 9; /* Spans columns 1-8 */
-		}
-
-		.breathing-space {
-			grid-column: 9 / 13; /* Spans columns 9-12 */
-		}
-
-		.form-container {
-			padding: 2rem;
-		}
-	}
-
 	@media (max-width: 768px) {
-		/* Mobile: Full width content */
 		.main-grid {
 			grid-template-columns: 1fr;
 			padding: 1.5rem;
@@ -478,12 +588,24 @@
 			padding: 1rem;
 		}
 
-		.form-container {
-			padding: 1.5rem;
-		}
-
 		.headline-primary {
 			font-size: clamp(2.5rem, 8vw, 3.5rem);
+		}
+	}
+
+	/* Accessibility */
+	@media (prefers-reduced-motion: reduce) {
+		.artwork-image {
+			transition: none;
+		}
+
+		.grid-container:hover .artwork-image {
+			transform: translateX(var(--art-nudge, 0));
+			scale: 1;
+		}
+
+		.success-emoji {
+			animation: none;
 		}
 	}
 
@@ -495,27 +617,6 @@
 
 		.artwork-image {
 			filter: invert(1) brightness(1.8) contrast(2);
-		}
-
-		.form-container {
-			background: rgba(15, 23, 42, 0.95);
-			border: 2px solid rgba(248, 250, 252, 0.4);
-		}
-	}
-
-	/* Reduced Motion */
-	@media (prefers-reduced-motion: reduce) {
-		.artwork-image {
-			transition: none;
-		}
-
-		.form-container {
-			transition: border-color 0.1s ease;
-		}
-
-		.grid-container:hover .artwork-image {
-			transform: translateX(var(--art-nudge, 0));
-			scale: 1;
 		}
 	}
 </style>
