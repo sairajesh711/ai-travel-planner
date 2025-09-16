@@ -5,6 +5,7 @@
 	import { itinerary } from '$lib/stores';
 	import { debugLog } from '$lib/utils/logger';
 	import type { ItineraryResponse } from '$lib/types';
+	import { showError } from '$lib/stores/toasts';
 
 	// Get the shared ID from the URL parameter
 	$: sharedId = $page.params.id;
@@ -54,10 +55,15 @@
 			};
 
 			// Store metadata temporarily for the itinerary page
-			sessionStorage.setItem('temp-share-metadata', JSON.stringify(shareMetadata));
+			try {
+				sessionStorage.setItem('temp-share-metadata', JSON.stringify(shareMetadata));
+			} catch (storageError) {
+				console.warn('Failed to store share metadata:', storageError);
+				// Continue anyway - the itinerary will still load, just without shared indicators
+			}
 
-			// Navigate to the itinerary view
-			goto('/itinerary');
+			// Navigate to the itinerary view immediately - no race condition
+			await goto('/itinerary');
 
 		} catch (err) {
 			debugLog.error('❌ Failed to load shared itinerary:', err);

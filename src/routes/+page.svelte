@@ -21,6 +21,7 @@
 	import { FeatureFlags } from '$lib/utils/feature-flags';
 	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
 	import SharedItineraryBanner from '$lib/components/SharedItineraryBanner.svelte';
+	import { showError, showSuccess } from '$lib/stores/toasts';
 
 	// Artwork state interface for streaming progress synchronization
 	interface ArtworkState {
@@ -231,14 +232,14 @@
 
 				if (response.status === 404) {
 					debugLog.error('❌ Shared itinerary not found');
-					alert('Shared itinerary not found. It may have been deleted or expired.');
+					showError('Share Not Found', 'This shared itinerary could not be found. It may have been deleted.');
 					mode = 'form';
 					return;
 				}
 
 				if (response.status === 410) {
 					debugLog.error('❌ Shared itinerary expired');
-					alert('This shared itinerary has expired.');
+					showError('Share Expired', 'This shared itinerary has expired and is no longer available.');
 					mode = 'form';
 					return;
 				}
@@ -268,14 +269,18 @@
 				url.searchParams.delete('shared');
 				window.history.replaceState({}, '', url);
 
-				// Navigate to itinerary view
-				setTimeout(() => {
-					goto('/itinerary');
-				}, 1000);
+				// Show brief success message and navigate immediately
+				showSuccess('Shared Itinerary Loaded', 'Redirecting to your shared travel plan...');
+
+				// Navigate immediately - no arbitrary delay
+				goto('/itinerary');
 
 			} catch (error) {
 				debugLog.error('❌ Failed to load shared itinerary:', error);
-				alert('Failed to load shared itinerary. Please check the link and try again.');
+				showError(
+					'Loading Failed',
+					'Unable to load the shared itinerary. Please check your connection and try again.'
+				);
 				mode = 'form';
 			} finally {
 				loadingShared = false;

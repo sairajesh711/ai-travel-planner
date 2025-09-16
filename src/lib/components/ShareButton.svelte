@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import type { ItineraryResponse } from '$lib/types';
+	import { showError, showSuccess } from '$lib/stores/toasts';
 
 	export let itinerary: ItineraryResponse;
 	export let disabled = false;
@@ -43,8 +44,10 @@
 				await navigator.clipboard.writeText(shareUrl);
 				copySuccess = true;
 				setTimeout(() => copySuccess = false, 2000);
+				showSuccess('Share Link Created', 'Link copied to clipboard! Ready to share.');
 			} catch (clipError) {
 				console.warn('Failed to auto-copy to clipboard:', clipError);
+				showSuccess('Share Link Created', 'Link created successfully! Copy it from the modal below.');
 			}
 
 			dispatch('share-created', { shareUrl });
@@ -53,8 +56,8 @@
 			console.error('Failed to create share:', error);
 			dispatch('share-error', { error: error.message });
 
-			// Show user-friendly error
-			alert('Failed to create share link. Please try again.');
+			// Show user-friendly error with toast
+			showError('Share Failed', 'Unable to create share link. Please try again.');
 		} finally {
 			isSharing = false;
 		}
