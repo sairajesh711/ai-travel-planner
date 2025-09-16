@@ -16,8 +16,12 @@
 	import { itinerary } from '$lib/stores';
 	import { resolveArtwork } from '$lib/artwork';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
 	import { FeatureFlags } from '$lib/utils/feature-flags';
 	import type { ItineraryRequest, ItineraryResponse } from '$lib/types';
+	import SharedItineraryBanner from '$lib/components/SharedItineraryBanner.svelte';
+	import { showError, showSuccess } from '$lib/stores/toasts';
 
 	// Artwork state interface for streaming progress synchronization
 	interface ArtworkState {
@@ -28,11 +32,16 @@
 	}
 
 	// Clean state management
-	let mode: 'form' | 'streaming' | 'complete' = 'form';
+	let mode: 'form' | 'streaming' | 'complete' | 'shared' = 'form';
 	let currentRequest: ItineraryRequest | null = null;
 	let currentStream: any = null; // StreamingState from orchestrator
 	let formController = new FormController();
-	
+
+	// Shared itinerary state
+	let isSharedItinerary = false;
+	let shareMetadata: { created_at: string; expires_at: string } | null = null;
+	let loadingShared = false;
+
 	// Streaming mode validation
 	$: streamingReady = mode === 'streaming' && currentRequest;
 	
@@ -207,6 +216,82 @@
 			goto('/itinerary');
 		}
 	}
+
+	// Shared itinerary detection and loading
+	async function checkForSharedItinerary() {
+		const urlParams = new URLSearchParams($page.url.search);
+		const sharedId = urlParams.get('shared');
+
+		if (sharedId) {
+			debugLog.ui('🔗 Detected shared itinerary ID:', sharedId);
+			loadingShared = true;
+			mode = 'shared';
+
+			try {
+				const response = await fetch(`/api/shared/${sharedId}`);
+
+				if (response.status === 404) {
+					debugLog.error('❌ Shared itinerary not found');
+					showError('Share Not Found', 'This shared itinerary could not be found. It may have been deleted.');
+					mode = 'form';
+					return;
+				}
+
+				if (response.status === 410) {
+					debugLog.error('❌ Shared itinerary expired');
+					showError('Share Expired', 'This shared itinerary has expired and is no longer available.');
+					mode = 'form';
+					return;
+				}
+
+				if (!response.ok) {
+					throw new Error(`Failed to load shared itinerary: ${response.status}`);
+				}
+
+				const data = await response.json();
+				debugLog.ui('✅ Loaded shared itinerary:', data);
+
+				// Set the itinerary in store
+				itinerary.set(data.itinerary);
+
+				// Set shared metadata
+				isSharedItinerary = true;
+				shareMetadata = {
+					created_at: data.created_at,
+					expires_at: data.expires_at
+				};
+
+				// Store share metadata temporarily for the itinerary page
+				sessionStorage.setItem('temp-share-metadata', JSON.stringify(shareMetadata));
+
+				// Clean up URL (optional - removes ?shared=xxx from address bar)
+				const url = new URL($page.url);
+				url.searchParams.delete('shared');
+				window.history.replaceState({}, '', url);
+
+				// Show brief success message and navigate immediately
+				showSuccess('Shared Itinerary Loaded', 'Redirecting to your shared travel plan...');
+
+				// Navigate immediately - no arbitrary delay
+				goto('/itinerary');
+
+			} catch (error) {
+				debugLog.error('❌ Failed to load shared itinerary:', error);
+				showError(
+					'Loading Failed',
+					'Unable to load the shared itinerary. Please check your connection and try again.'
+				);
+				mode = 'form';
+			} finally {
+				loadingShared = false;
+			}
+		}
+	}
+
+	// Mount handler to check for shared itinerary
+	onMount(() => {
+		checkForSharedItinerary();
+	});
 	
 	// Debug helpers for template
 	function logDebugMessage(message: string) {
@@ -259,6 +344,17 @@
 						<h2>Your adventure is ready!</h2>
 						<p>Redirecting you to your personalized itinerary...</p>
 					</div>
+				</div>
+
+			{:else if mode === 'shared'}
+				<!-- Shared itinerary loading state -->
+				<div class="shared-loading-container">
+					<div class="shared-loading-header">
+						<span class="shared-loading-icon">🔗</span>
+						<h2>Loading Shared Itinerary</h2>
+						<p>Getting your shared travel plan ready...</p>
+					</div>
+					<div class="loading-spinner-large"></div>
 				</div>
 
 			{:else}
@@ -464,6 +560,54 @@
 		color: var(--muted);
 		margin: 0;
 		font-style: italic;
+	}
+
+	/* Shared Loading State */
+	.shared-loading-container {
+		text-align: center;
+		padding: 3rem 0;
+	}
+
+	.shared-loading-header {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 1rem;
+		margin-bottom: 2rem;
+	}
+
+	.shared-loading-icon {
+		font-size: 3rem;
+		animation: pulse 2s ease-in-out infinite;
+	}
+
+	@keyframes pulse {
+		0%, 100% { opacity: 1; transform: scale(1); }
+		50% { opacity: 0.7; transform: scale(1.05); }
+	}
+
+	.shared-loading-header h2 {
+		font-family: var(--font-handwriting);
+		font-size: var(--text-2xl);
+		color: #0ea5e9;
+		margin: 0;
+		transform: rotate(-0.2deg);
+	}
+
+	.shared-loading-header p {
+		color: var(--muted);
+		margin: 0;
+		font-style: italic;
+	}
+
+	.loading-spinner-large {
+		width: 32px;
+		height: 32px;
+		border: 3px solid #e2e8f0;
+		border-radius: 50%;
+		border-top-color: #0ea5e9;
+		animation: spin 1s linear infinite;
+		margin: 0 auto;
 	}
 
 	/* Features Section */
