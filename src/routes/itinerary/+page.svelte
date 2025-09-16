@@ -9,6 +9,8 @@
 	import DisclaimerBanner from '$lib/components/DisclaimerBanner.svelte';
 	import TripArchitectureDisplay from '$lib/components/TripArchitectureDisplay.svelte';
 	import TripOverview from '$lib/components/TripOverview.svelte';
+	import ShareButton from '$lib/components/ShareButton.svelte';
+	import SharedItineraryBanner from '$lib/components/SharedItineraryBanner.svelte';
 	import { ui, itinerary } from '$lib/stores';
 	import type { ItineraryResponse } from '$lib/types';
 
@@ -18,6 +20,10 @@
 	let lastMode = $ui.mode;
 	let showDisclaimer = true;
 	let focusMode = false;
+
+	// Shared itinerary state
+	let isSharedItinerary = false;
+	let shareMetadata: { created_at: string; expires_at: string } | null = null;
 
 	// Subscribe to store changes
 	$: currentItinerary = $itinerary;
@@ -85,9 +91,29 @@
 			ui.update((state) => ({ ...state, selectedDay: 1 }));
 		}
 
+		// Check if this was accessed via a shared link
+		// The share metadata would have been set in the URL parameter detection on the main page
+		checkForShareMetadata();
+
 		// No redirect check needed - let the template handle loading states
 		// The {#if currentItinerary} / {:else} blocks will show appropriate content
 	});
+
+	function checkForShareMetadata() {
+		// Check if there's share metadata in sessionStorage from the main page redirect
+		const shareData = sessionStorage.getItem('temp-share-metadata');
+		if (shareData) {
+			try {
+				const data = JSON.parse(shareData);
+				isSharedItinerary = true;
+				shareMetadata = data;
+				// Clean up temporary data
+				sessionStorage.removeItem('temp-share-metadata');
+			} catch (error) {
+				console.error('Failed to parse share metadata:', error);
+			}
+		}
+	}
 
 	function handleBackHome() {
 		// Clear the itinerary and go back home
@@ -138,8 +164,16 @@
 						<TripArchitectureDisplay architecture={currentItinerary.trip_architecture} />
 					</div>
 
-					<div class="w-20"></div>
-					<!-- Spacer for centering -->
+					{#if !isSharedItinerary}
+						<ShareButton
+							itinerary={currentItinerary}
+							on:share-created={(e) => console.log('Share created:', e.detail)}
+							on:share-error={(e) => console.error('Share error:', e.detail)}
+						/>
+					{:else}
+						<div class="w-20"></div>
+						<!-- Spacer for shared itineraries -->
+					{/if}
 				</div>
 			</div>
 		</header>
@@ -147,9 +181,14 @@
 		<!-- Main Content -->
 		<main class="container-pro py-6">
 			<div in:fade={{ duration: 300 }}>
+				<!-- Shared Itinerary Banner -->
+				{#if isSharedItinerary && shareMetadata}
+					<SharedItineraryBanner metadata={shareMetadata} />
+				{/if}
+
 				<!-- Disclaimer Banner -->
-				<DisclaimerBanner 
-					bind:visible={showDisclaimer} 
+				<DisclaimerBanner
+					bind:visible={showDisclaimer}
 					on:dismiss={handleDisclaimerDismiss}
 				/>
 
@@ -356,10 +395,7 @@
 		font-weight: 400;
 	}
 
-	/* Focus mode styles */
-	#main-content.focus-mode {
-		/* Add any global focus mode styling here */
-	}
+	/* Focus mode styles - placeholder for future enhancements */
 
 	/* Smooth transitions for view changes */
 	#main-content {

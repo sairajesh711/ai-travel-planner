@@ -12,8 +12,8 @@ export default defineConfig(({ mode }) => {
 			proxy: {
 				'/api': {
 					target: devApiTarget,
-					changeOrigin: true,
-					rewrite: (path) => path.replace(/^\/api/, '')
+					changeOrigin: true
+					// Remove the rewrite - we want to keep the /api prefix
 				}
 			}
 		}
